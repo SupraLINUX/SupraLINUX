@@ -17,6 +17,7 @@ mren -i "$lab/esp.fat" ::/loader/entries/supra.conf ::/loader/entries/supra-immu
 # Install root once. Never rewrite it between boots.
 dd if="$lab/root.raw" of="$lab/disk.raw" bs=1M seek=513 conv=notrunc status=none
 root_hash=$(sha256sum "$lab/root.raw" | cut -d' ' -f1)
+printf '%s\n' "$root_hash" > "$out/rootfs-immutable-root-image.sha256"
 root_mib=$(($(stat -c %s "$lab/root.raw")/1048576))
 test "$(dd if="$lab/disk.raw" bs=1M skip=513 count="$root_mib" status=none | sha256sum | cut -d' ' -f1)" = "$root_hash"
 sgdisk --verify "$lab/disk.raw" | tee "$out/rootfs-immutable-uefi-gpt.txt"

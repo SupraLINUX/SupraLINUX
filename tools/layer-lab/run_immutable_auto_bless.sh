@@ -34,11 +34,19 @@ linux /vmlinuz-linux-lts
 initrd /initramfs-linux-lts.img
 options systemd.gpt_auto=0 root=LABEL=SUPRA_BTRFS_ROOT rootfstype=btrfs rootflags=subvol=immutable/$role ro console=ttyS0 systemd.unit=multi-user.target systemd.mask=serial-getty@ttyS0.service supra_immutable_boot=1 supra_immutable_uefi=1 supra_immutable_phase=$phase $flag
 CONF
+    printf '%s\n' "$name" > "$lab/$role.name"
+done
+cp "$out/rootfs-immutable-root-image.sha256" "$lab/root-identity.sha256"
+mkdir "$lab/journal"
+journal() { python3 tools/deploy-lab/kvm_journal.py "$lab" "$out" "$mode" "$1"; }
+journal prepare
+for role in staged layer; do
+    name=$(cat "$lab/$role.name")
     mcopy -o -i "$lab/esp.fat" "$lab/$role.conf" "::/loader/entries/$name"
 done
 printf 'default supra-immutable-*\ntimeout 0\neditor no\nauto-entries no\nauto-firmware no\n' > "$lab/loader.conf"
 mcopy -o -i "$lab/esp.fat" "$lab/loader.conf" ::/loader/loader.conf
-dd if="$lab/esp.fat" of="$lab/disk.raw" bs=1M seek=1 conv=notrunc status=none
+journal publish
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$lab/vars.fd"
 inspect() {
     local phase=$1 candidate=$2
@@ -54,6 +62,7 @@ if [[ "$mode" = accept ]]; then
 else
     inspect initial supra-immutable-layer+1.conf
 fi
+journal reconcile
 for phase in first second; do
     bash tools/system-lab/rootfs_kvm_access.sh "$out/rootfs-auto-$mode-$phase-kvm.txt"
     timeout 240 qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 2048 -smp 2 \
@@ -74,3 +83,5 @@ done
 sgdisk --verify "$lab/disk.raw" | tee "$out/rootfs-auto-$mode-gpt.txt"
 sha256sum -c "$out/rootfs-layer-checkpoint.sha256"
 python3 tools/layer-lab/auto_bless_evidence.py "$out" "$mode"
+
+journal finish
