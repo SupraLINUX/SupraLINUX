@@ -9,7 +9,7 @@ lab="$source/arch-journal"
 mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
-for mode in before after reject; do
+for mode in before after reject bless-crash; do
     case_dir="$lab/$mode"
     mkdir "$case_dir"
     cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$case_dir/disk.raw"
@@ -89,10 +89,15 @@ PY
         phases=(trial exhausted fallback persist)
     else
         phases=(trial persist)
+        if [[ "$mode" = bless-crash ]]; then phases=(bless-interrupted recover-confirm persist); fi
     fi
     for phase in "${phases[@]}"; do
         bash tools/system-lab/rootfs_kvm_access.sh "$prefix-$phase-kvm.txt"
-        timeout 240 qemu-system-x86_64 "${args[@]}" 2>&1 | tee "$prefix-$phase-console.log"
+        if [[ "$phase" = bless-interrupted ]]; then
+            python3 tools/layer-lab/arch_journal_evidence.py interrupt-bless "$mode" "$prefix" qemu-system-x86_64 "${args[@]}"
+        else
+            timeout 240 qemu-system-x86_64 "${args[@]}" 2>&1 | tee "$prefix-$phase-console.log"
+        fi
         candidate=supra-immutable-layer.conf
         if [[ "$mode" = reject ]]; then
             candidate=supra-immutable-layer+0-2.conf

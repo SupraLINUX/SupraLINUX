@@ -27,7 +27,7 @@ test "$(findmnt -n -o SOURCE --mountpoint "$rt/esp")" = /dev/vda1
 cmp "$rt/esp/vmlinuz-linux-lts" /boot/vmlinuz-linux-lts
 cmp "$rt/esp/initramfs-linux-lts.img" /boot/initramfs-linux-lts.img
 mode=$(cat "$rt/lab/mode")
-case "$mode" in before|after|reject) ;; *) exit 1 ;; esac
+case "$mode" in before|after|reject|bless-crash) ;; *) exit 1 ;; esac
 grep -qw "supra_journal_fault=$mode" /proc/cmdline
 # An inherited serial fd bypasses journald's kernel prefix; the interrupt
 # driver requires an exact whole line and must not match a substring.
@@ -69,12 +69,20 @@ case "$role" in
                 "$bless" good
                 test "$("$bless" status)" = good
                 printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD > /dev/ttyS0
+                if [[ "$mode" = bless-crash ]]; then
+                    run_journal bless_barrier
+                    exit 1 # interruption is mandatory
+                fi
                 run_journal confirm
             fi
         else
             test "$mode" != reject
             test "$("$bless" status)" = clean
-            run_journal persist
+            if [[ "$mode" = bless-crash ]]; then
+                run_journal recover_confirm
+            else
+                run_journal persist
+            fi
         fi
         ;;
     *) exit 1 ;;

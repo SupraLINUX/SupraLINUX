@@ -13,16 +13,25 @@ def verify(mode,prefix,fixture):
     def path(suffix):
         return Path(str(prefix)+"-"+suffix)
     inject=json.loads(path("injection.json").read_text())
-    if inject!={"marker":"SUPRA_GUEST_PUBLISH_"+("AFTER" if mode=="reject" else mode.upper()),"signal":"SIGKILL","returncode":-9}:
+    if inject!={"marker":"SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash") else mode.upper()),"signal":"SIGKILL","returncode":-9}:
         raise ValueError("Incorrect interruption")
     ids=tuple(identity((fixture/f"{name}.conf").read_bytes()) for name in ("previous","candidate"))
     assets=json.loads((fixture/"assets.json").read_text())
     phases=["prepared","staged","publish_intent","published","rolled_back" if mode=="reject" else "confirmed"]
-    def inspect(phase,steps,entry):
+    def inspect(phase,steps,entry,interrupted=False):
         log=path(phase+"-console.log").read_text(errors="replace")
         lines=log.splitlines()
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_ARCH_JOURNAL_REPORT=")]
-        if [r["step"] for r in reports]!=steps or "SUPRA_ARCH_JOURNAL_READY" not in lines or "SUPRA_TARGET_BOOT_READY" not in lines:
+        if [r["step"] for r in reports]!=steps:
+            raise ValueError("Unexpected report sequence: "+phase)
+        if interrupted:
+            if "SUPRA_ARCH_JOURNAL_READY" in lines or "SUPRA_TARGET_BOOT_READY" in lines or lines.count("SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT")!=1:
+                raise ValueError("Confirmation interruption was not exact")
+            marker_index=lines.index("SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT")
+            barrier_index=next(i for i,line in enumerate(lines) if line.startswith("SUPRA_ARCH_JOURNAL_REPORT=") and json.loads(line.split("=",1)[1])["step"]=="bless_barrier")
+            if not lines.index("SUPRA_ARCH_JOURNAL_NATIVE_GOOD")<barrier_index<marker_index:
+                raise ValueError("Wrong confirmation checkpoint order")
+        elif "SUPRA_ARCH_JOURNAL_READY" not in lines or "SUPRA_TARGET_BOOT_READY" not in lines:
             raise ValueError("Incomplete boot: "+phase)
         # The existing immutable probe logs this field via journal+console,
         # unlike the raw serial checkpoints. Match only a complete field.
@@ -35,20 +44,35 @@ def verify(mode,prefix,fixture):
             if phase in ("trial","exhausted") and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_HEALTH_REJECTED" not in lines):
                 raise ValueError("Missing rejection evidence")
         else:
-            if phase=="trial" and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" not in lines):
+            if phase in ("trial","bless-interrupted") and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" not in lines):
                 raise ValueError("No native confirmation")
-            if phase=="persist" and "SUPRA_BLESS_ALREADY_GOOD" not in lines:
+            if phase in ("persist","recover-confirm") and "SUPRA_BLESS_ALREADY_GOOD" not in lines:
                 raise ValueError("No clean confirmed boot")
         for r in reports:
             records=r["journal"]
             validate(records)
             if any((x["previous"],x["candidate"])!=ids for x in records):
                 raise ValueError("Wrong identities")
-            if [x["phase"] for x in records]!=phases[:4 if r["step"] in ("previous","trial","exhausted") else 5]:
+            if [x["phase"] for x in records]!=phases[:4 if r["step"] in ("previous","trial","exhausted","bless_barrier") else 5]:
                 raise ValueError("Wrong phases")
             if r["mode"]!=mode or r["asset_sha256"]!=assets or r["physical_power_loss_verified"] or r["production_atomic_activation_verified"]:
                 raise ValueError("Invalid evidence")
         return reports
+    if mode=="bless-crash":
+        if json.loads(path("bless-injection.json").read_text())!={"marker":"SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT","signal":"SIGKILL","returncode":-9}:
+            raise ValueError("Missing native confirmation interruption")
+        trial,barrier=inspect("bless-interrupted",["trial","bless_barrier"],"supra-immutable-layer.conf",interrupted=True)
+        recovered=inspect("recover-confirm",["recover_confirm"],"supra-immutable-layer.conf")[0]
+        persisted=inspect("persist",["recover_confirm"],"supra-immutable-layer.conf")[0]
+        if trial["journal"]!=barrier["journal"] or barrier["journal"]!=recovered["journal"][:4] or recovered["journal"]!=persisted["journal"]:
+            raise ValueError("Confirmation recovery journal changed")
+        report={"mode":mode,"actual_arch_guest_publication_verified":True,"native_confirmation_interrupted_verified":True,
+                "confirmation_recovered_verified":True,"terminal_confirmation_idempotent_verified":True,
+                "journal_records":5,"asset_sha256":assets,"physical_power_loss_verified":False,
+                "production_atomic_activation_verified":False}
+        path("report.json").write_text(json.dumps(report,sort_keys=True)+"\n")
+        print(json.dumps(report,sort_keys=True))
+        return
     if mode=="reject":
         trial=inspect("trial",["trial"],"supra-immutable-layer.conf")[0]
         exhausted=inspect("exhausted",["exhausted"],"supra-immutable-layer.conf")[0]
@@ -76,11 +100,15 @@ def verify(mode,prefix,fixture):
 
 if __name__=="__main__":
     action,mode,prefix=sys.argv[1:4]
-    if mode not in ("before","after","reject"): raise ValueError("Invalid mode")
+    if mode not in ("before","after","reject","bless-crash"): raise ValueError("Invalid mode")
     if action=="interrupt" and sys.argv[4]=="qemu-system-x86_64":
         with Path(prefix+"-interrupt-console.log").open("wb") as log:
-            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode=="reject" else mode.upper())).encode())
+            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash") else mode.upper())).encode())
         Path(prefix+"-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
+    elif action=="interrupt-bless" and mode=="bless-crash" and sys.argv[4]=="qemu-system-x86_64":
+        with Path(prefix+"-bless-interrupted-console.log").open("wb") as log:
+            data=interrupt(sys.argv[4:],log,timeout=300,marker=b"SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT")
+        Path(prefix+"-bless-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
     elif action=="verify":
         verify(mode,Path(prefix),Path(sys.argv[4]))
     else:
