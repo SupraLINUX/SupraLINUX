@@ -29,7 +29,9 @@ cmp "$rt/esp/initramfs-linux-lts.img" /boot/initramfs-linux-lts.img
 mode=$(cat "$rt/lab/mode")
 case "$mode" in before|after) ;; *) exit 1 ;; esac
 grep -qw "supra_journal_fault=$mode" /proc/cmdline
-run_journal() { chroot "$rt" /usr/bin/python3 -B /lab/arch_journal_guest.py "$mode" "$1"; }
+# An inherited serial fd bypasses journald's kernel prefix; the interrupt
+# driver requires an exact whole line and must not match a substring.
+run_journal() { chroot "$rt" /usr/bin/python3 -B /lab/arch_journal_guest.py "$mode" "$1" 3>/dev/ttyS0; }
 export SYSTEMD_ESP_PATH="$rt/esp"
 bless=/usr/lib/systemd/systemd-bless-boot
 count=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
@@ -45,7 +47,7 @@ case "$role" in
             run_journal trial
             "$bless" good
             test "$("$bless" status)" = good
-            printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD
+            printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD > /dev/ttyS0
             run_journal confirm
         else
             test "$("$bless" status)" = clean
@@ -56,4 +58,4 @@ case "$role" in
 esac
 cleanup
 trap - EXIT
-printf '%s\n' SUPRA_ARCH_JOURNAL_READY
+printf '%s\n' SUPRA_ARCH_JOURNAL_READY > /dev/ttyS0

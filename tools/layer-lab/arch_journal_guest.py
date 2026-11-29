@@ -2,6 +2,7 @@
 the caller before invoking this module; filenames alone cannot authorize health."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -14,6 +15,10 @@ PREVIOUS="supra-immutable-staged.conf"
 CANDIDATE="supra-immutable-layer+2.conf"
 TRIAL="supra-immutable-layer+1-1.conf"
 GOOD="supra-immutable-layer.conf"
+
+def emit(line):
+    with os.fdopen(3,"w",closefd=False) as serial:
+        print(line,file=serial,flush=True)
 
 def check(ok,msg):
     if not ok:
@@ -51,7 +56,7 @@ def main():
             if name=="after_entry_sync":
                 sync_published(directory,candidate,CANDIDATE)
             if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync")):
-                print("SUPRA_GUEST_PUBLISH_"+mode.upper(),flush=True)
+                emit("SUPRA_GUEST_PUBLISH_"+mode.upper())
                 while True:
                     time.sleep(1)
         pub.publish(j,checkpoint)
@@ -88,9 +93,9 @@ def main():
     records=j.read()
     expected="published" if step in ("previous","trial") else "confirmed"
     check(records[-1]["phase"]==expected,"Wrong final phase")
-    print("SUPRA_ARCH_JOURNAL_REPORT="+json.dumps({"mode":mode,"step":step,"journal":records,
+    emit("SUPRA_ARCH_JOURNAL_REPORT="+json.dumps({"mode":mode,"step":step,"journal":records,
         "asset_sha256":assets,"production_atomic_activation_verified":False,
-        "physical_power_loss_verified":False},sort_keys=True),flush=True)
+        "physical_power_loss_verified":False},sort_keys=True))
 
 if __name__=="__main__":
     main()

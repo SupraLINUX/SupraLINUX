@@ -1,5 +1,6 @@
 """Independent host validation of journal and native EFI evidence."""
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -23,7 +24,10 @@ def verify(mode,prefix,fixture):
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_ARCH_JOURNAL_REPORT=")]
         if [r["step"] for r in reports]!=steps or "SUPRA_ARCH_JOURNAL_READY" not in lines or "SUPRA_TARGET_BOOT_READY" not in lines:
             raise ValueError("Incomplete boot: "+phase)
-        if "SUPRA_IMMUTABLE_ENTRY="+entry not in lines or "SUPRA_IMMUTABLE_UEFI_READY" not in lines or "SUPRA_BOOT_PROBE_FAILED" in log:
+        # The existing immutable probe logs this field via journal+console,
+        # unlike the raw serial checkpoints. Match only a complete field.
+        selected=[line for line in lines if re.search(r"(?:^|: )SUPRA_IMMUTABLE_ENTRY="+re.escape(entry)+r"$",line)]
+        if len(selected)!=1 or "SUPRA_IMMUTABLE_UEFI_READY" not in lines or "SUPRA_BOOT_PROBE_FAILED" in log:
             raise ValueError("Invalid EFI boot: "+phase)
         if phase=="trial" and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" not in lines):
             raise ValueError("No native confirmation")
