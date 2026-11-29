@@ -39,6 +39,7 @@ for path in /lib/modules/"$version"/modules.*; do
 done
 install -m 0755 tools/guest-publication-lab/guest.py "$stage/supra-init"
 install -m 0644 tools/deploy-lab/{deployment_journal,entry_publication}.py "$stage/lab/"
+install -m 0644 tools/guest-publication-lab/fat_barrier.py "$stage/lab/"
 for role in previous candidate; do
     printf 'title Supra publication %s\nlinux /vmlinuz\ninitrd /initrd.img\noptions ro\n' "$role" > "$stage/lab/$role.conf"
 done

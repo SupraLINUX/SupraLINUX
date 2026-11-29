@@ -17,7 +17,15 @@ def verify(out,fixture):
         marker="SUPRA_GUEST_PUBLISH_"+phase.upper()
         if injection!={"marker":marker,"signal":"SIGKILL","returncode":-9}:
             raise ValueError("Missing real interruption")
+        barrier="SUPRA_GUEST_FAT_SYNC="+identity((fixture/"candidate.conf").read_bytes())
+        interrupted=(out/f"{phase}.log").read_text(errors="replace").splitlines()
+        if phase=="after" and (interrupted.count(barrier)!=1 or interrupted.index(barrier)>=interrupted.index(marker)):
+            raise ValueError("Missing ordered FAT barrier")
+        if phase=="before" and barrier in interrupted:
+            raise ValueError("Unexpected publication before interruption")
         lines=(out/f"recover-{phase}.log").read_text(errors="replace").splitlines()
+        if lines.count(barrier)!=1:
+            raise ValueError("Missing recovery FAT barrier")
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_GUEST_PUBLICATION_REPORT=")]
         if len(reports)!=1 or lines.count("SUPRA_GUEST_PUBLICATION_READY")!=1:
             raise ValueError("Incomplete recovery")

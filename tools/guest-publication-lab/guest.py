@@ -12,6 +12,7 @@ import time
 sys.path.insert(0, "/lab")
 from deployment_journal import Journal, ZERO
 from entry_publication import EntryPublication, identity, sync_directory
+from fat_barrier import sync_published
 
 def run(*args):
     return subprocess.check_output(args,text=True).strip()
@@ -53,6 +54,13 @@ def main():
     previous=Path("/lab/previous.conf").read_bytes()
     candidate=Path("/lab/candidate.conf").read_bytes()
     publisher=EntryPublication("/esp/loader/entries",previous,candidate)
+    def publication_barrier(name):
+        if name=="after_entry_sync":
+            check(publisher.observe()=="counted_candidate","Unexpected entry before barrier")
+            sync_published(publisher.directory,candidate)
+            check(publisher.observe()=="counted_candidate","Unexpected entry after barrier")
+            print("SUPRA_GUEST_FAT_SYNC="+identity(candidate),flush=True)
+
     state=Path("/state/journal")
     if phase in ("before","after"):
         state.mkdir()
@@ -62,6 +70,7 @@ def main():
         for step in ("prepared","staged","publish_intent"):
             head=j.append(identity(previous),identity(candidate),step,expected_hash=head)
         def checkpoint(name):
+            publication_barrier(name)
             if (phase,name) in (("before","before_entry_rename"),("after","after_entry_sync")):
                 # At this checkpoint the guest is deliberately still running.
                 print("SUPRA_GUEST_PUBLISH_"+phase.upper(),flush=True)
@@ -75,10 +84,12 @@ def main():
     observed=publisher.observe()
     expected="previous" if phase=="recover-before" else "counted_candidate"
     check(observed==expected,"Unexpected recovered entry inventory")
+    if phase=="recover-after":
+        publication_barrier("after_entry_sync")
     action=publisher.reconcile(j)
     if phase=="recover-before":
         check(action=="inspect_unpublished_stage","Wrong recovery action")
-        publisher.publish(j)
+        publisher.publish(j,publication_barrier)
         check(publisher.reconcile(j)=="record_observed_publication","Retry did not publish")
     else:
         check(action=="record_observed_publication","Existing entry not reconciled")
