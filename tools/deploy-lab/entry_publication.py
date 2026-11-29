@@ -37,26 +37,33 @@ class EntryPublication:
     Only a single cooperative publisher is supported. Firmware must not run
     concurrently. This is not an authenticated manifest or power-loss proof.
     """
-    def __init__(self, directory, previous, candidate):
+    def __init__(self, directory, previous, candidate, *,
+                 previous_name="supra-previous.conf", candidate_name="supra-candidate+2.conf"):
         self.directory = Path(directory)
         if not self.directory.is_dir() or self.directory.is_symlink():
             raise InvalidJournal("Expected private entry directory")
         if not previous or not candidate or previous == candidate:
             raise InvalidJournal("Invalid entry identities")
+        if (previous_name, candidate_name) not in {
+            ("supra-previous.conf", "supra-candidate+2.conf"),
+            ("supra-immutable-staged.conf", "supra-immutable-layer+2.conf"),
+        }:
+            raise InvalidJournal("Unknown laboratory entry names")
+        self.previous_name, self.candidate_name = previous_name, candidate_name
         self.previous, self.candidate = previous, candidate
 
     def observe(self):
         # Do not interpret candidate absence as fallback when known-good
         # bytes or the inventory are wrong. Pending files are not BLS entries.
         try:
-            if read_regular(self.directory / "supra-previous.conf") != self.previous:
+            if read_regular(self.directory / self.previous_name) != self.previous:
                 return "ambiguous"
             names = {p.name for p in self.directory.iterdir()
                      if not p.name.startswith(".pending-")}
-            if names == {"supra-previous.conf"}:
+            if names == {self.previous_name}:
                 return "previous"
-            if names == {"supra-previous.conf", "supra-candidate+2.conf"}:
-                if read_regular(self.directory / "supra-candidate+2.conf") == self.candidate:
+            if names == {self.previous_name, self.candidate_name}:
+                if read_regular(self.directory / self.candidate_name) == self.candidate:
                     return "counted_candidate"
         except (OSError, InvalidJournal):
             pass
@@ -87,7 +94,7 @@ class EntryPublication:
                     stream.flush()
                     os.fsync(stream.fileno())
                 checkpoint("before_entry_rename")
-                target = self.directory / "supra-candidate+2.conf"
+                target = self.directory / self.candidate_name
                 if target.exists():
                     raise InvalidJournal("Candidate already visible")
                 os.rename(name, target)
@@ -105,7 +112,7 @@ class EntryPublication:
         if action == "record_observed_publication":
             # Revalidate the visible bytes and make their directory durable
             # before recording publication. No claim about physical power loss.
-            with (self.directory / "supra-candidate+2.conf").open("rb") as stream:
+            with (self.directory / self.candidate_name).open("rb") as stream:
                 os.fsync(stream.fileno())
             sync_directory(self.directory)
             journal.append(identity(self.previous), identity(self.candidate),

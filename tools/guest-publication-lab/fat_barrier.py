@@ -4,9 +4,12 @@ import os
 from pathlib import Path
 
 
-def sync_published(directory, expected):
+def sync_published(directory, expected, name="supra-candidate+2.conf"):
+    if name not in {"supra-candidate+2.conf", "supra-immutable-layer+2.conf",
+                    "supra-immutable-layer+1-1.conf", "supra-immutable-layer.conf"}:
+        raise ValueError("Unknown lab entry")
     directory = Path(directory)
-    target = directory / "supra-candidate+2.conf"
+    target = directory / name
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         with target.open("rb") as stream:

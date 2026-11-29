@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Actual Arch kernel, frozen immutable root and native UEFI selection.
+# The attached Python transport is readonly lab tooling, not installed.
+set -euo pipefail
+work=$(realpath "$1")
+out=$(realpath "$2")
+source="$work/layer/immutable"
+lab="$source/arch-journal"
+mkdir "$lab"
+bash tools/guest-publication-lab/build.sh "$lab" runtime-only
+install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
+for mode in before after; do
+    case_dir="$lab/$mode"
+    mkdir "$case_dir"
+    cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$case_dir/disk.raw"
+    cp --reflink=auto --sparse=always "$source/uefi-state.raw" "$case_dir/state.raw"
+    cp "$source/uefi/esp.fat" "$case_dir/esp.fat"
+    for role in staged layer; do
+        version=1
+        phase=journal-previous
+        name=previous
+        if [[ "$role" = layer ]]; then version=2; phase=journal-trial; name=candidate; fi
+        cat > "$lab/stage/lab/$name.conf" <<CONF
+title SupraLINUX journal $role
+sort-key supra
+version $version
+linux /vmlinuz-linux-lts
+initrd /initramfs-linux-lts.img
+options systemd.gpt_auto=0 root=LABEL=SUPRA_BTRFS_ROOT rootfstype=btrfs rootflags=subvol=immutable/$role ro console=ttyS0 systemd.unit=multi-user.target systemd.mask=serial-getty@ttyS0.service systemd.mask=systemd-bless-boot.service supra_immutable_boot=1 supra_immutable_uefi=1 supra_immutable_journal=1 supra_journal_fault=$mode supra_immutable_phase=$phase
+CONF
+    done
+    cp "$lab/stage/lab/"{previous,candidate}.conf "$case_dir/"
+    printf '%s\n' "$mode" > "$lab/stage/lab/mode"
+    mcopy -o -i "$case_dir/esp.fat" "$case_dir/previous.conf" ::/loader/entries/supra-immutable-staged.conf
+    printf 'default supra-immutable-*\ntimeout 0\neditor no\nauto-entries no\nauto-firmware no\n' > "$case_dir/loader.conf"
+    mcopy -o -i "$case_dir/esp.fat" "$case_dir/loader.conf" ::/loader/loader.conf
+    for name in vmlinuz-linux-lts initramfs-linux-lts.img; do
+        mcopy -i "$case_dir/esp.fat" "::/$name" "$case_dir/$name"
+    done
+    python3 - "$case_dir" "$lab/stage/lab/assets.json" <<'PY'
+import hashlib,json,sys
+from pathlib import Path
+d=Path(sys.argv[1])
+assets={}
+for name in ("vmlinuz-linux-lts","initramfs-linux-lts.img"):
+    with (d/name).open("rb") as f: assets[name]=hashlib.file_digest(f,"sha256").hexdigest()
+Path(sys.argv[2]).write_text(json.dumps(assets,sort_keys=True)+"\n")
+PY
+    cp "$lab/stage/lab/assets.json" "$case_dir/"
+    truncate -s 512M "$case_dir/runtime.raw"
+    mke2fs -q -F -t ext4 -L SUPRA_JOURNAL_RT -d "$lab/stage" "$case_dir/runtime.raw"
+    sha256sum "$case_dir/runtime.raw" > "$case_dir/runtime.sha256"
+    # Only initial ESP installation from host. No further host writes.
+    dd if="$case_dir/esp.fat" of="$case_dir/disk.raw" bs=1M seek=1 conv=notrunc status=none
+    cp /usr/share/OVMF/OVMF_VARS_4M.fd "$case_dir/vars.fd"
+    prefix="$out/rootfs-arch-journal-$mode"
+    args=(-accel kvm -machine q35 -cpu host -m 2048 -smp 2 -display none -monitor none -serial stdio -nic none -no-reboot
+        -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
+        -drive "if=pflash,format=raw,file=$case_dir/vars.fd"
+        -drive "if=none,id=target,format=raw,file=$case_dir/disk.raw,cache=none"
+        -device virtio-blk-pci,drive=target,addr=0x5,bootindex=1
+        -drive "if=none,id=state,format=raw,file=$case_dir/state.raw,cache=none"
+        -device virtio-blk-pci,drive=state,addr=0x6
+        -drive "if=none,id=runtime,format=raw,file=$case_dir/runtime.raw,readonly=on"
+        -device virtio-blk-pci,drive=runtime,addr=0x7)
+    inspect() {
+        local phase=$1 candidate=$2 img="$case_dir/disk.raw@@1048576"
+        mdir -a -i "$img" ::/loader/entries/ | tee "$prefix-$phase-entries.txt"
+        mtype -i "$img" ::/loader/loader.conf | cmp - "$case_dir/loader.conf"
+        mtype -i "$img" ::/loader/entries/supra-immutable-staged.conf | cmp - "$case_dir/previous.conf"
+        if [[ "$candidate" = none ]]; then
+            if mtype -i "$img" ::/loader/entries/supra-immutable-layer+2.conf >/dev/null 2>&1; then exit 1; fi
+        else
+            mtype -i "$img" "::/loader/entries/$candidate" | cmp - "$case_dir/candidate.conf"
+        fi
+    }
+    inspect initial none
+    bash tools/system-lab/rootfs_kvm_access.sh "$prefix-interrupt-kvm.txt"
+    python3 tools/layer-lab/arch_journal_evidence.py interrupt "$mode" "$prefix" qemu-system-x86_64 "${args[@]}"
+    if [[ "$mode" = before ]]; then
+        inspect interrupted none
+        bash tools/system-lab/rootfs_kvm_access.sh "$prefix-recover-kvm.txt"
+        timeout 240 qemu-system-x86_64 "${args[@]}" 2>&1 | tee "$prefix-recover-console.log"
+        inspect recovered supra-immutable-layer+2.conf
+    else
+        inspect interrupted supra-immutable-layer+2.conf
+    fi
+    for phase in trial persist; do
+        bash tools/system-lab/rootfs_kvm_access.sh "$prefix-$phase-kvm.txt"
+        timeout 240 qemu-system-x86_64 "${args[@]}" 2>&1 | tee "$prefix-$phase-console.log"
+        inspect "$phase" supra-immutable-layer.conf
+    done
+    sha256sum -c "$case_dir/runtime.sha256"
+    sgdisk --verify "$case_dir/disk.raw" | tee "$prefix-gpt.txt"
+    python3 tools/layer-lab/arch_journal_evidence.py verify "$mode" "$prefix" "$case_dir"
+done
+sha256sum -c "$out/rootfs-layer-checkpoint.sha256"

@@ -28,6 +28,15 @@ stdlib=$(/usr/bin/python3 -c 'import sysconfig;print(sysconfig.get_path("stdlib"
 mkdir -p "$stage$(dirname "$stdlib")"
 cp -a "$stdlib" "$stage$(dirname "$stdlib")/"
 while IFS= read -r -d '' module; do copy_deps "$module"; done < <(find "$stdlib/lib-dynload" -type f -name '*.so' -print0)
+# The same self-contained interpreter can be attached as a readonly
+# laboratory transport to the actual Arch guest. No Ubuntu modules there.
+install -m 0644 tools/deploy-lab/{deployment_journal,entry_publication}.py "$stage/lab/"
+install -m 0644 tools/guest-publication-lab/fat_barrier.py "$stage/lab/"
+if [[ "${2:-}" = runtime-only ]]; then
+    test -x "$stage/usr/bin/python3"
+    exit 0
+fi
+test "$#" -eq 1
 for name in btrfs vfat nls_cp437 nls_iso8859-1; do
     deps=$(modprobe -S "$version" --show-depends "$name")
     while read -r kind path _; do
@@ -38,8 +47,6 @@ for path in /lib/modules/"$version"/modules.*; do
     if [[ -f "$path" ]]; then copy_file "$path"; fi
 done
 install -m 0755 tools/guest-publication-lab/guest.py "$stage/supra-init"
-install -m 0644 tools/deploy-lab/{deployment_journal,entry_publication}.py "$stage/lab/"
-install -m 0644 tools/guest-publication-lab/fat_barrier.py "$stage/lab/"
 for role in previous candidate; do
     printf 'title Supra publication %s\nlinux /vmlinuz\ninitrd /initrd.img\noptions ro\n' "$role" > "$stage/lab/$role.conf"
 done

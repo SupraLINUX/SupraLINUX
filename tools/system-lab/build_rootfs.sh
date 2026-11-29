@@ -75,6 +75,7 @@ install -D -m 0644 /immutable-layout.sh "$root/usr/local/libexec/supra-immutable
 install -D -m 0755 /immutable-prepare.sh "$root/usr/local/libexec/supra-immutable-prepare"
 install -D -m 0755 /immutable-boot.sh "$root/usr/local/libexec/supra-immutable-boot"
 install -D -m 0644 /immutable-auto.sh "$root/usr/local/libexec/supra-immutable-auto"
+install -D -m 0755 /arch-journal.sh "$root/usr/local/libexec/supra-arch-journal"
 mkdir -p "$root/etc/systemd/system/multi-user.target.wants"
 ln -s ../supra-boot-probe.service "$root/etc/systemd/system/multi-user.target.wants/supra-boot-probe.service"
 sync

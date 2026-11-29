@@ -31,7 +31,7 @@ if grep -qw supra_immutable_uefi=1 /proc/cmdline; then
     cmp "$esp/initramfs-linux-lts.img" /boot/initramfs-linux-lts.img
     selected=$(tail -c +5 /sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f | iconv -f UTF-16LE -t UTF-8 | tr -d '\000')
     printf 'SUPRA_IMMUTABLE_ENTRY=%s\n' "$selected"
-    if grep -qw supra_immutable_bless=1 /proc/cmdline || grep -qw supra_immutable_auto_bless=1 /proc/cmdline; then
+    if grep -qw supra_immutable_bless=1 /proc/cmdline || grep -qw supra_immutable_auto_bless=1 /proc/cmdline || { [[ "$role" = layer ]] && grep -qw supra_immutable_journal=1 /proc/cmdline; }; then
         test "$role" = layer
         test "$selected" = supra-immutable-layer.conf
         count_var=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
@@ -101,13 +101,13 @@ test ! -e /tmp/supra-ephemeral-probe
 touch /run/supra-ephemeral-probe /tmp/supra-ephemeral-probe
 step phase-argument
 phase=
-for candidate in first next return count-trial count-return bless auto-bless; do
+for candidate in first next return count-trial count-return bless auto-bless journal-previous journal-trial; do
     if grep -qw "supra_immutable_phase=$candidate" /proc/cmdline; then
         test -z "$phase"
         phase=$candidate
     fi
 done
-case "$phase:$role" in first:staged|next:layer|return:staged|count-trial:layer|count-return:staged|bless:layer|auto-bless:layer) ;; *) exit 1 ;; esac
+case "$phase:$role" in first:staged|next:layer|return:staged|count-trial:layer|count-return:staged|bless:layer|auto-bless:layer|journal-previous:staged|journal-trial:layer) ;; *) exit 1 ;; esac
 if [[ "$phase" = count-* ]]; then
     grep -qw supra_immutable_bootcount=1 /proc/cmdline
     grep -qw supra_immutable_uefi=1 /proc/cmdline
@@ -131,7 +131,7 @@ for entry in "${immutable_domains[@]}"; do
     case "$phase" in
         first) test ! -e "$sentinel"; printf 'first:%s\n' "$domain" > "$sentinel" ;;
         next) test "$(cat "$sentinel")" = "first:$domain"; printf 'next:%s\n' "$domain" > "$sentinel" ;;
-        return|count-trial|count-return|bless|auto-bless) test "$(cat "$sentinel")" = "next:$domain" ;;
+        return|count-trial|count-return|bless|auto-bless|journal-previous|journal-trial) test "$(cat "$sentinel")" = "next:$domain" ;;
     esac
 done
 # No masking system services or ignoring failed units to make a boot green.

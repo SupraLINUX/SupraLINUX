@@ -65,3 +65,6 @@ python3 tools/layer-lab/immutable_uefi_evidence.py "$out"
 
 # Firmware-owned trial exhaustion and automatic previous deployment selection.
 bash tools/layer-lab/run_immutable_bootcount.sh "$work" "$out"
+
+# Reuse the validated private Arch layout for guest publication and native confirmation.
+bash tools/layer-lab/run_immutable_journal.sh "$work" "$out"

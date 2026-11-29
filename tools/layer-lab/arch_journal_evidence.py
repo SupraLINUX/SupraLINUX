@@ -1,0 +1,63 @@
+"""Independent host validation of journal and native EFI evidence."""
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy-lab"))
+from deployment_journal import validate
+from entry_publication import identity
+from interrupt_vm import interrupt
+
+def verify(mode,prefix,fixture):
+    def path(suffix):
+        return Path(str(prefix)+"-"+suffix)
+    inject=json.loads(path("injection.json").read_text())
+    if inject!={"marker":"SUPRA_GUEST_PUBLISH_"+mode.upper(),"signal":"SIGKILL","returncode":-9}:
+        raise ValueError("Incorrect interruption")
+    ids=tuple(identity((fixture/f"{name}.conf").read_bytes()) for name in ("previous","candidate"))
+    assets=json.loads((fixture/"assets.json").read_text())
+    phases=["prepared","staged","publish_intent","published","confirmed"]
+    def inspect(phase,steps,entry):
+        log=path(phase+"-console.log").read_text(errors="replace")
+        lines=log.splitlines()
+        reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_ARCH_JOURNAL_REPORT=")]
+        if [r["step"] for r in reports]!=steps or "SUPRA_ARCH_JOURNAL_READY" not in lines or "SUPRA_TARGET_BOOT_READY" not in lines:
+            raise ValueError("Incomplete boot: "+phase)
+        if "SUPRA_IMMUTABLE_ENTRY="+entry not in lines or "SUPRA_IMMUTABLE_UEFI_READY" not in lines or "SUPRA_BOOT_PROBE_FAILED" in log:
+            raise ValueError("Invalid EFI boot: "+phase)
+        if phase=="trial" and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" not in lines):
+            raise ValueError("No native confirmation")
+        if phase=="persist" and "SUPRA_BLESS_ALREADY_GOOD" not in lines:
+            raise ValueError("No clean confirmed boot")
+        for r in reports:
+            records=r["journal"]
+            validate(records)
+            if any((x["previous"],x["candidate"])!=ids for x in records):
+                raise ValueError("Wrong identities")
+            if [x["phase"] for x in records]!=phases[:4 if r["step"] in ("previous","trial") else 5]:
+                raise ValueError("Wrong phases")
+            if r["mode"]!=mode or r["asset_sha256"]!=assets or r["physical_power_loss_verified"] or r["production_atomic_activation_verified"]:
+                raise ValueError("Invalid evidence")
+        return reports
+    recovered=inspect("recover",["previous"],"supra-immutable-staged.conf") if mode=="before" else []
+    trial=inspect("trial",["trial","confirm"],"supra-immutable-layer.conf")
+    persisted=inspect("persist",["persist"],"supra-immutable-layer.conf")
+    if trial[0]["journal"]!=trial[1]["journal"][:4] or trial[1]["journal"]!=persisted[0]["journal"] or (recovered and recovered[0]["journal"]!=trial[0]["journal"]):
+        raise ValueError("Journal not persistent")
+    report={"mode":mode,"actual_arch_guest_publication_verified":True,"uefi_native_confirmation_verified":True,
+            "journal_records":5,"confirmed_clean_reboot_verified":True,"asset_sha256":assets,
+            "physical_power_loss_verified":False,"production_atomic_activation_verified":False}
+    path("report.json").write_text(json.dumps(report,sort_keys=True)+"\n")
+    print(json.dumps(report,sort_keys=True))
+
+if __name__=="__main__":
+    action,mode,prefix=sys.argv[1:4]
+    if mode not in ("before","after"): raise ValueError("Invalid mode")
+    if action=="interrupt" and sys.argv[4]=="qemu-system-x86_64":
+        with Path(prefix+"-interrupt-console.log").open("wb") as log:
+            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+mode.upper()).encode())
+        Path(prefix+"-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
+    elif action=="verify":
+        verify(mode,Path(prefix),Path(sys.argv[4]))
+    else:
+        raise ValueError("Invalid action")

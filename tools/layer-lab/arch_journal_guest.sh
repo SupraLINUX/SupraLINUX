@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Runs only after the original Arch immutable root/EFI/inventory checks.
+set -Eeuo pipefail
+export LC_ALL=C
+grep -qw supra_immutable_journal=1 /proc/cmdline
+grep -qw supra_immutable_uefi=1 /proc/cmdline
+test "$(systemctl show -p LoadState --value systemd-bless-boot.service)" = masked
+role=$(cat /etc/supra-lab-deployment)
+test "$(blkid -s LABEL -o value /dev/vdc)" = SUPRA_JOURNAL_RT
+test "$(blockdev --getro /dev/vdc)" = 1
+test "$(blkid -s LABEL -o value /dev/vda1)" = SUPRA_ESP
+test "$(blkid -s LABEL -o value /dev/vdb)" = SUPRA_LAB_STATE
+if findmnt -rn -S /dev/vda1 || findmnt -rn -S /dev/vdc; then exit 1; fi
+rt=$(mktemp -d /run/supra-journal.XXXXXX)
+cleanup() {
+    for p in esp state ''; do
+        if mountpoint -q "$rt${p:+/$p}"; then umount "$rt${p:+/$p}"; fi
+    done
+    rmdir "$rt"
+}
+trap cleanup EXIT
+mount -t ext4 -o ro,nosuid,nodev /dev/vdc "$rt"
+mount -t btrfs -o subvolid=5,rw,nosuid,nodev,noexec /dev/vdb "$rt/state"
+mount -t vfat -o rw,nosuid,nodev,noexec /dev/vda1 "$rt/esp"
+test "$(findmnt -n --nofsroot -o SOURCE --mountpoint "$rt/state")" = /dev/vdb
+test "$(findmnt -n -o SOURCE --mountpoint "$rt/esp")" = /dev/vda1
+cmp "$rt/esp/vmlinuz-linux-lts" /boot/vmlinuz-linux-lts
+cmp "$rt/esp/initramfs-linux-lts.img" /boot/initramfs-linux-lts.img
+mode=$(cat "$rt/lab/mode")
+case "$mode" in before|after) ;; *) exit 1 ;; esac
+grep -qw "supra_journal_fault=$mode" /proc/cmdline
+run_journal() { chroot "$rt" /usr/bin/python3 -B /lab/arch_journal_guest.py "$mode" "$1"; }
+export SYSTEMD_ESP_PATH="$rt/esp"
+bless=/usr/lib/systemd/systemd-bless-boot
+count=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+case "$role" in
+    staged)
+        test ! -e "$count"
+        run_journal previous
+        ;;
+    layer)
+        if [[ -e "$count" ]]; then
+            test "$(tail -c +5 "$count" | iconv -f UTF-16LE -t UTF-8 | tr -d '\000' | tr '\\' '/')" = /loader/entries/supra-immutable-layer+1-1.conf
+            test "$("$bless" status)" = indeterminate
+            run_journal trial
+            "$bless" good
+            test "$("$bless" status)" = good
+            printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD
+            run_journal confirm
+        else
+            test "$("$bless" status)" = clean
+            run_journal persist
+        fi
+        ;;
+    *) exit 1 ;;
+esac
+cleanup
+trap - EXIT
+printf '%s\n' SUPRA_ARCH_JOURNAL_READY
