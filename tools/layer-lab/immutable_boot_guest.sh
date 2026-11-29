@@ -38,10 +38,17 @@ if grep -qw supra_immutable_uefi=1 /proc/cmdline; then
         if [[ -e "$count_var" ]]; then
             count_path=$(tail -c +5 "$count_var" | iconv -f UTF-16LE -t UTF-8 | tr -d '\000' | tr '\\' '/')
             expected_count=/loader/entries/supra-immutable-layer+1-1.conf
-            if grep -qw supra_immutable_reject=1 /proc/cmdline; then
-                expected_count=/loader/entries/supra-immutable-layer+0-1.conf
+            if grep -qw supra_journal_fault=reject /proc/cmdline; then
+                case "$count_path" in
+                    /loader/entries/supra-immutable-layer+1-1.conf|/loader/entries/supra-immutable-layer+0-2.conf) ;;
+                    *) exit 1 ;;
+                esac
+            else
+                if grep -qw supra_immutable_reject=1 /proc/cmdline; then
+                    expected_count=/loader/entries/supra-immutable-layer+0-1.conf
+                fi
+                test "$count_path" = "$expected_count"
             fi
-            test "$count_path" = "$expected_count"
             test -f "$esp$count_path"
             test ! -e "$esp/loader/entries/supra-immutable-layer.conf"
             printf '%s\n' SUPRA_BLESS_COUNTED > /dev/ttyS0

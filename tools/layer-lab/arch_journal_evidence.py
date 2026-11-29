@@ -13,11 +13,11 @@ def verify(mode,prefix,fixture):
     def path(suffix):
         return Path(str(prefix)+"-"+suffix)
     inject=json.loads(path("injection.json").read_text())
-    if inject!={"marker":"SUPRA_GUEST_PUBLISH_"+mode.upper(),"signal":"SIGKILL","returncode":-9}:
+    if inject!={"marker":"SUPRA_GUEST_PUBLISH_"+("AFTER" if mode=="reject" else mode.upper()),"signal":"SIGKILL","returncode":-9}:
         raise ValueError("Incorrect interruption")
     ids=tuple(identity((fixture/f"{name}.conf").read_bytes()) for name in ("previous","candidate"))
     assets=json.loads((fixture/"assets.json").read_text())
-    phases=["prepared","staged","publish_intent","published","confirmed"]
+    phases=["prepared","staged","publish_intent","published","rolled_back" if mode=="reject" else "confirmed"]
     def inspect(phase,steps,entry):
         log=path(phase+"-console.log").read_text(errors="replace")
         lines=log.splitlines()
@@ -29,20 +29,40 @@ def verify(mode,prefix,fixture):
         selected=[line for line in lines if re.search(r"(?:^|: )SUPRA_IMMUTABLE_ENTRY="+re.escape(entry)+r"$",line)]
         if len(selected)!=1 or "SUPRA_IMMUTABLE_UEFI_READY" not in lines or "SUPRA_BOOT_PROBE_FAILED" in log:
             raise ValueError("Invalid EFI boot: "+phase)
-        if phase=="trial" and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" not in lines):
-            raise ValueError("No native confirmation")
-        if phase=="persist" and "SUPRA_BLESS_ALREADY_GOOD" not in lines:
-            raise ValueError("No clean confirmed boot")
+        if mode=="reject":
+            if "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" in lines:
+                raise ValueError("Rejected candidate blessed")
+            if phase in ("trial","exhausted") and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_HEALTH_REJECTED" not in lines):
+                raise ValueError("Missing rejection evidence")
+        else:
+            if phase=="trial" and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" not in lines):
+                raise ValueError("No native confirmation")
+            if phase=="persist" and "SUPRA_BLESS_ALREADY_GOOD" not in lines:
+                raise ValueError("No clean confirmed boot")
         for r in reports:
             records=r["journal"]
             validate(records)
             if any((x["previous"],x["candidate"])!=ids for x in records):
                 raise ValueError("Wrong identities")
-            if [x["phase"] for x in records]!=phases[:4 if r["step"] in ("previous","trial") else 5]:
+            if [x["phase"] for x in records]!=phases[:4 if r["step"] in ("previous","trial","exhausted") else 5]:
                 raise ValueError("Wrong phases")
             if r["mode"]!=mode or r["asset_sha256"]!=assets or r["physical_power_loss_verified"] or r["production_atomic_activation_verified"]:
                 raise ValueError("Invalid evidence")
         return reports
+    if mode=="reject":
+        trial=inspect("trial",["trial"],"supra-immutable-layer.conf")[0]
+        exhausted=inspect("exhausted",["exhausted"],"supra-immutable-layer.conf")[0]
+        fallback=inspect("fallback",["rollback"],"supra-immutable-staged.conf")[0]
+        persisted=inspect("persist",["rollback"],"supra-immutable-staged.conf")[0]
+        if trial["journal"]!=exhausted["journal"] or trial["journal"]!=fallback["journal"][:4] or fallback["journal"]!=persisted["journal"]:
+            raise ValueError("Rollback journal changed")
+        report={"mode":mode,"actual_arch_guest_publication_verified":True,"uefi_exhaustion_fallback_verified":True,
+                "rejected_candidate_never_confirmed_verified":True,"journal_records":5,
+                "rollback_persisted_verified":True,"asset_sha256":assets,
+                "physical_power_loss_verified":False,"production_atomic_activation_verified":False}
+        path("report.json").write_text(json.dumps(report,sort_keys=True)+"\n")
+        print(json.dumps(report,sort_keys=True))
+        return
     recovered=inspect("recover",["previous"],"supra-immutable-staged.conf") if mode=="before" else []
     trial=inspect("trial",["trial","confirm"],"supra-immutable-layer.conf")
     persisted=inspect("persist",["persist"],"supra-immutable-layer.conf")
@@ -56,10 +76,10 @@ def verify(mode,prefix,fixture):
 
 if __name__=="__main__":
     action,mode,prefix=sys.argv[1:4]
-    if mode not in ("before","after"): raise ValueError("Invalid mode")
+    if mode not in ("before","after","reject"): raise ValueError("Invalid mode")
     if action=="interrupt" and sys.argv[4]=="qemu-system-x86_64":
         with Path(prefix+"-interrupt-console.log").open("wb") as log:
-            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+mode.upper()).encode())
+            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode=="reject" else mode.upper())).encode())
         Path(prefix+"-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
     elif action=="verify":
         verify(mode,Path(prefix),Path(sys.argv[4]))

@@ -9,7 +9,7 @@ lab="$source/arch-journal"
 mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
-for mode in before after; do
+for mode in before after reject; do
     case_dir="$lab/$mode"
     mkdir "$case_dir"
     cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$case_dir/disk.raw"
@@ -85,10 +85,20 @@ PY
     else
         inspect interrupted supra-immutable-layer+2.conf
     fi
-    for phase in trial persist; do
+    if [[ "$mode" = reject ]]; then
+        phases=(trial exhausted fallback persist)
+    else
+        phases=(trial persist)
+    fi
+    for phase in "${phases[@]}"; do
         bash tools/system-lab/rootfs_kvm_access.sh "$prefix-$phase-kvm.txt"
         timeout 240 qemu-system-x86_64 "${args[@]}" 2>&1 | tee "$prefix-$phase-console.log"
-        inspect "$phase" supra-immutable-layer.conf
+        candidate=supra-immutable-layer.conf
+        if [[ "$mode" = reject ]]; then
+            candidate=supra-immutable-layer+0-2.conf
+            if [[ "$phase" = trial ]]; then candidate=supra-immutable-layer+1-1.conf; fi
+        fi
+        inspect "$phase" "$candidate"
     done
     sha256sum -c "$case_dir/runtime.sha256"
     sgdisk --verify "$case_dir/disk.raw" | tee "$prefix-gpt.txt"

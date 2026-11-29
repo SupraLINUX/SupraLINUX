@@ -15,6 +15,7 @@ PREVIOUS="supra-immutable-staged.conf"
 CANDIDATE="supra-immutable-layer+2.conf"
 TRIAL="supra-immutable-layer+1-1.conf"
 GOOD="supra-immutable-layer.conf"
+EXHAUSTED="supra-immutable-layer+0-2.conf"
 
 def emit(line):
     with os.fdopen(3,"w",closefd=False) as serial:
@@ -33,7 +34,7 @@ def observe(directory,previous,candidate,name):
 
 def main():
     mode,step=sys.argv[1:]
-    check(mode in ("before","after") and step in ("previous","trial","confirm","persist"),"Invalid lab mode")
+    check(mode in ("before","after","reject") and step in ("previous","trial","confirm","persist","exhausted","rollback"),"Invalid lab mode")
     previous=Path("/lab/previous.conf").read_bytes()
     candidate=Path("/lab/candidate.conf").read_bytes()
     assets=json.loads(Path("/lab/assets.json").read_text())
@@ -55,8 +56,8 @@ def main():
         def checkpoint(name):
             if name=="after_entry_sync":
                 sync_published(directory,candidate,CANDIDATE)
-            if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync")):
-                emit("SUPRA_GUEST_PUBLISH_"+mode.upper())
+            if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync"),("reject","after_entry_sync")):
+                emit("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode=="reject" else mode.upper()))
                 while True:
                     time.sleep(1)
         pub.publish(j,checkpoint)
@@ -75,7 +76,7 @@ def main():
         check(pub.reconcile(j)=="record_observed_publication","Publication not reconciled")
     elif step=="trial":
         observe(directory,previous,candidate,TRIAL)
-        if mode=="after":
+        if mode in ("after","reject"):
             check(phase=="publish_intent","Expected interrupted publication intent")
             # Real EFI LoaderBootCountPath and booted role were checked by
             # caller; firmware has already decremented the counted entry.
@@ -83,6 +84,18 @@ def main():
             j.append(*ids,"published",expected_hash=digest(records[-1]))
         else:
             check(phase=="published" and recovery_action(records,"counted_candidate")=="await_health","Expected published intent")
+    elif step=="exhausted":
+        observe(directory,previous,candidate,EXHAUSTED)
+        check(mode=="reject" and phase=="published","Unexpected exhausted candidate")
+        # The candidate is still executing. Do not claim rollback yet.
+    elif step=="rollback":
+        observe(directory,previous,candidate,EXHAUSTED)
+        check(mode=="reject","Unexpected fallback")
+        if phase=="published":
+            check(recovery_action(records,"exhausted_fallback")=="record_rollback","Wrong fallback action")
+            j.append(*ids,"rolled_back",expected_hash=digest(records[-1]))
+        else:
+            check(phase=="rolled_back" and recovery_action(records,"exhausted_fallback")=="terminal_consistent","Wrong terminal fallback")
     elif step=="confirm":
         observe(directory,previous,candidate,GOOD)
         check(phase=="published" and recovery_action(records,"confirmed_candidate")=="record_confirmed","Unexpected confirmation")
@@ -91,7 +104,7 @@ def main():
         observe(directory,previous,candidate,GOOD)
         check(phase=="confirmed" and recovery_action(records,"confirmed_candidate")=="terminal_consistent","Terminal mismatch")
     records=j.read()
-    expected="published" if step in ("previous","trial") else "confirmed"
+    expected="published" if step in ("previous","trial","exhausted") else ("rolled_back" if step=="rollback" else "confirmed")
     check(records[-1]["phase"]==expected,"Wrong final phase")
     emit("SUPRA_ARCH_JOURNAL_REPORT="+json.dumps({"mode":mode,"step":step,"journal":records,
         "asset_sha256":assets,"production_atomic_activation_verified":False,

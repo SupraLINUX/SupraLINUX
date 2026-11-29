@@ -27,7 +27,7 @@ test "$(findmnt -n -o SOURCE --mountpoint "$rt/esp")" = /dev/vda1
 cmp "$rt/esp/vmlinuz-linux-lts" /boot/vmlinuz-linux-lts
 cmp "$rt/esp/initramfs-linux-lts.img" /boot/initramfs-linux-lts.img
 mode=$(cat "$rt/lab/mode")
-case "$mode" in before|after) ;; *) exit 1 ;; esac
+case "$mode" in before|after|reject) ;; *) exit 1 ;; esac
 grep -qw "supra_journal_fault=$mode" /proc/cmdline
 # An inherited serial fd bypasses journald's kernel prefix; the interrupt
 # driver requires an exact whole line and must not match a substring.
@@ -38,18 +38,41 @@ count=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b
 case "$role" in
     staged)
         test ! -e "$count"
-        run_journal previous
+        if [[ "$mode" = reject && -d "$rt/state/supra-journal" ]]; then
+            run_journal rollback
+        else
+            run_journal previous
+        fi
         ;;
     layer)
         if [[ -e "$count" ]]; then
-            test "$(tail -c +5 "$count" | iconv -f UTF-16LE -t UTF-8 | tr -d '\000' | tr '\\' '/')" = /loader/entries/supra-immutable-layer+1-1.conf
-            test "$("$bless" status)" = indeterminate
-            run_journal trial
-            "$bless" good
-            test "$("$bless" status)" = good
-            printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD > /dev/ttyS0
-            run_journal confirm
+            count_path=$(tail -c +5 "$count" | iconv -f UTF-16LE -t UTF-8 | tr -d '\000' | tr '\\' '/')
+            if [[ "$mode" = reject ]]; then
+                # Deterministic laboratory health rejection; let firmware own
+                # the decrement. Never invoke good/bad or change boot choice.
+                case "$count_path" in
+                    /loader/entries/supra-immutable-layer+1-1.conf)
+                        test "$("$bless" status)" = indeterminate
+                        run_journal trial
+                        ;;
+                    /loader/entries/supra-immutable-layer+0-2.conf)
+                        test "$("$bless" status)" = dirty
+                        run_journal exhausted
+                        ;;
+                    *) exit 1 ;;
+                esac
+                printf '%s\n' SUPRA_ARCH_JOURNAL_HEALTH_REJECTED > /dev/ttyS0
+            else
+                test "$count_path" = /loader/entries/supra-immutable-layer+1-1.conf
+                test "$("$bless" status)" = indeterminate
+                run_journal trial
+                "$bless" good
+                test "$("$bless" status)" = good
+                printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD > /dev/ttyS0
+                run_journal confirm
+            fi
         else
+            test "$mode" != reject
             test "$("$bless" status)" = clean
             run_journal persist
         fi
