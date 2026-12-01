@@ -108,13 +108,17 @@ test ! -e /tmp/supra-ephemeral-probe
 touch /run/supra-ephemeral-probe /tmp/supra-ephemeral-probe
 step phase-argument
 phase=
-for candidate in first next return count-trial count-return bless auto-bless journal-previous journal-trial; do
+for candidate in first next return count-trial count-return bless auto-bless journal-previous journal-trial generation-prepare generation-recover generation-trial generation-return generation-revisit; do
     if grep -qw "supra_immutable_phase=$candidate" /proc/cmdline; then
         test -z "$phase"
         phase=$candidate
     fi
 done
-case "$phase:$role" in first:staged|next:layer|return:staged|count-trial:layer|count-return:staged|bless:layer|auto-bless:layer|journal-previous:staged|journal-trial:layer) ;; *) exit 1 ;; esac
+case "$phase:$role" in first:staged|next:layer|return:staged|count-trial:layer|count-return:staged|bless:layer|auto-bless:layer|journal-previous:staged|journal-trial:layer|generation-prepare:staged|generation-recover:staged|generation-trial:layer|generation-return:staged|generation-revisit:layer) ;; *) exit 1 ;; esac
+if [[ "$phase" = generation-* ]]; then
+    grep -qw supra_immutable_generation=1 /proc/cmdline
+    if grep -qw supra_immutable_uefi=1 /proc/cmdline; then exit 1; fi
+fi
 if [[ "$phase" = count-* ]]; then
     grep -qw supra_immutable_bootcount=1 /proc/cmdline
     grep -qw supra_immutable_uefi=1 /proc/cmdline
@@ -138,7 +142,7 @@ for entry in "${immutable_domains[@]}"; do
     case "$phase" in
         first) test ! -e "$sentinel"; printf 'first:%s\n' "$domain" > "$sentinel" ;;
         next) test "$(cat "$sentinel")" = "first:$domain"; printf 'next:%s\n' "$domain" > "$sentinel" ;;
-        return|count-trial|count-return|bless|auto-bless|journal-previous|journal-trial) test "$(cat "$sentinel")" = "next:$domain" ;;
+        return|count-trial|count-return|bless|auto-bless|journal-previous|journal-trial|generation-prepare|generation-recover|generation-trial|generation-return|generation-revisit) test "$(cat "$sentinel")" = "next:$domain" ;;
     esac
 done
 # No masking system services or ignoring failed units to make a boot green.

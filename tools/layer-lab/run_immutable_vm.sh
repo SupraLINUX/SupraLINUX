@@ -46,3 +46,6 @@ python3 tools/layer-lab/immutable_evidence.py "$out"
 
 # Independently validate the same frozen layout through real EFI firmware.
 bash tools/layer-lab/run_immutable_uefi.sh "$work" "$out"
+
+# Separate direct-kernel generation experiment; no ESP edits.
+bash tools/layer-lab/run_immutable_generation.sh "$work" "$out"

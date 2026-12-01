@@ -42,6 +42,7 @@ sudo install -m 0755 tools/layer-lab/immutable_prepare_guest.sh "$stage/immutabl
 sudo install -m 0755 tools/layer-lab/immutable_boot_guest.sh "$stage/immutable-boot.sh"
 sudo install -m 0644 tools/layer-lab/immutable_auto.sh "$stage/immutable-auto.sh"
 sudo install -m 0755 tools/layer-lab/arch_journal_guest.sh "$stage/arch-journal.sh"
+sudo install -m 0755 tools/layer-lab/arch_generation_guest.sh "$stage/arch-generation.sh"
 disk="$work/builder.ext4"
 truncate -s 10G "$disk"
 sudo mke2fs -q -t ext4 -F -d "$stage" "$disk"

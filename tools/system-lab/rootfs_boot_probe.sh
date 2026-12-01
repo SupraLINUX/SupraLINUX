@@ -11,7 +11,10 @@ if grep -qw supra_immutable_auto_bless=1 /proc/cmdline; then
 elif grep -qw supra_immutable_boot=1 /proc/cmdline; then
     /usr/local/libexec/supra-immutable-boot
     if grep -qw supra_immutable_journal=1 /proc/cmdline; then
+        if grep -qw supra_immutable_generation=1 /proc/cmdline; then exit 1; fi
         /usr/local/libexec/supra-arch-journal
+    elif grep -qw supra_immutable_generation=1 /proc/cmdline; then
+        /usr/local/libexec/supra-arch-generation
     fi
 elif grep -qw supra_layer_boot=1 /proc/cmdline; then
     /usr/local/libexec/supra-layer-boot-guest
