@@ -30,15 +30,19 @@ def fixture():
 
 
 def verify_generation(mode, step, role, inventory, ids, journal_exists):
-    if mode not in ("after", "reject"):
-        raise ValueError("generation gate mode")
-    expected_role = {"previous": "staged", "trial": "layer", "exhausted": "layer",
-                     "rollback": "staged", "confirm": "layer", "persist": "layer"}.get(step)
+    allowed = {
+        "before": {"previous", "trial", "confirm", "persist"},
+        "after": {"previous", "trial", "confirm", "persist"},
+        "reject": {"previous", "trial", "exhausted", "rollback"},
+        "bless-crash": {"previous", "trial", "bless_barrier", "recover_confirm"},
+        "rollback-crash": {"previous", "trial", "exhausted", "rollback"},
+    }
+    if mode not in allowed or step not in allowed[mode]:
+        raise ValueError("invalid generation mode/step")
+    expected_role = "staged" if step in ("previous", "rollback") else "layer"
     inventories = json.loads(Path("/lab/generation-inventories.json").read_text())
     if role != expected_role or inventory != inventories.get(role):
         raise ValueError("wrong booted deployment inventory")
-    if (mode == "after" and step in ("exhausted", "rollback")) or (mode == "reject" and step in ("confirm", "persist")):
-        raise ValueError("invalid generation step")
     root = Path("/state/supra-journal-generation")
     item = prepare(*ids, *fixture())
     local = fixture()[1]

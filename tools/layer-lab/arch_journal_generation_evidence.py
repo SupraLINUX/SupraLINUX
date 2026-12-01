@@ -19,11 +19,19 @@ def verify(mode, prefix, fixture):
     ids=[sha((fixture/f"{name}.conf").read_bytes()) for name in ("previous","candidate")]
     inventories=json.loads((fixture/"generation-inventories.json").read_text())
     boots=[("interrupt",["previous"],"staged")]
-    if mode=="after":
+    if mode in ("before","after"):
+        if mode=="before":
+            boots += [("recover",["previous"],"staged")]
         boots += [("trial",["trial","confirm"],"layer"),("persist",["persist"],"layer")]
-    elif mode=="reject":
-        boots += [("trial",["trial"],"layer"),("exhausted",["exhausted"],"layer"),
-                  ("fallback",["rollback"],"staged"),("persist",["rollback"],"staged")]
+    elif mode in ("reject","rollback-crash"):
+        boots += [("trial",["trial"],"layer"),("exhausted",["exhausted"],"layer")]
+        if mode=="rollback-crash":
+            boots += [("rollback-interrupted",["rollback"],"staged")]
+        boots += [("fallback",["rollback"],"staged"),("persist",["rollback"],"staged")]
+    elif mode=="bless-crash":
+        boots += [("bless-interrupted",["trial","bless_barrier"],"layer"),
+                  ("recover-confirm",["recover_confirm"],"layer"),
+                  ("persist",["recover_confirm"],"layer")]
     else:
         raise ValueError("unknown generation journal mode")
     records=[]
@@ -34,7 +42,8 @@ def verify(mode, prefix, fixture):
         if [r["step"] for _,r in gen]!=steps:
             raise ValueError("incorrect generation report sequence")
         if phase=="interrupt":
-            if journal or lines.count("SUPRA_GUEST_PUBLISH_AFTER")!=1 or gen[0][0]>=lines.index("SUPRA_GUEST_PUBLISH_AFTER"):
+            checkpoint="SUPRA_GUEST_PUBLISH_BEFORE" if mode=="before" else "SUPRA_GUEST_PUBLISH_AFTER"
+            if journal or lines.count(checkpoint)!=1 or gen[0][0]>=lines.index(checkpoint):
                 raise ValueError("generation must precede boot entry interruption")
         elif [r["step"] for _,r in journal]!=steps or any(g[0]>=j[0] for g,j in zip(gen,journal)):
             raise ValueError("generation did not precede journal transition")
@@ -66,14 +75,22 @@ def verify(mode, prefix, fixture):
     prior=json.loads(path("report.json").read_text())
     if not prior["actual_arch_guest_publication_verified"] or prior["journal_records"]!=5:
         raise ValueError("missing native journal evidence")
-    if mode=="after" and not prior["uefi_native_confirmation_verified"]:
-        raise ValueError("missing native confirmation")
-    if mode=="reject" and not prior["uefi_exhaustion_fallback_verified"]:
-        raise ValueError("missing native fallback")
+    required={
+        "before": ("uefi_native_confirmation_verified","confirmed_clean_reboot_verified"),
+        "after": ("uefi_native_confirmation_verified","confirmed_clean_reboot_verified"),
+        "reject": ("uefi_exhaustion_fallback_verified","rollback_persisted_verified"),
+        "bless-crash": ("native_confirmation_interrupted_verified","confirmation_recovered_verified","terminal_confirmation_idempotent_verified"),
+        "rollback-crash": ("uefi_exhaustion_fallback_verified","terminal_rollback_interruption_verified","rollback_persisted_verified"),
+    }
+    if not all(prior.get(flag) is True for flag in required[mode]):
+        raise ValueError("missing native scenario evidence")
     report={"schema":1,"mode":mode,"generation_bound_to_exact_boot_entries":True,
             "generation_before_entry_publication_verified":True,
             "native_boot_selected_generation_verified":True,"known_good_preserved":True,
             "candidate_generation_preserved":True,"journal_records":5,
+            "entry_prepublication_recovery_verified":mode=="before",
+            "generation_preserved_across_confirmation_interruption":mode=="bless-crash",
+            "generation_preserved_across_rollback_interruption":mode=="rollback-crash",
             "production_activation_verified":False,"physical_power_loss_verified":False,
             "records":records}
     path("generation-report.json").write_text(json.dumps(report,sort_keys=True)+"\n")

@@ -11,7 +11,7 @@ bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
 install -m 0644 tools/config-lab/{configuration_merge,generation_contract,generation_migration,generation_publication}.py "$lab/stage/lab/"
 install -m 0644 tools/layer-lab/arch_journal_generation.py "$lab/stage/lab/"
-for scenario in before after reject bless-crash rollback-crash generation-after generation-reject; do
+for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash; do
     mode=$scenario
     generation_arg=
     if [[ "$scenario" = generation-* ]]; then
