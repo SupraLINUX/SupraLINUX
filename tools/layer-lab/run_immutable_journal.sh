@@ -11,7 +11,7 @@ bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
 install -m 0644 tools/config-lab/{configuration_merge,generation_contract,generation_migration,generation_publication}.py "$lab/stage/lab/"
 install -m 0644 tools/layer-lab/{arch_journal_generation,arch_journal_generation_fault,arch_journal_assessment}.py "$lab/stage/lab/"
-for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity generation-fault-database generation-fault-config generation-assess-healthy generation-assess-database; do
+for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity generation-fault-database generation-fault-config generation-assess-healthy generation-assess-database generation-auto-healthy generation-auto-database; do
     mode=$scenario
     generation_arg=
     fault=
@@ -20,10 +20,10 @@ for scenario in before after reject bless-crash rollback-crash generation-after 
     if [[ "$scenario" = generation-* ]]; then
         mode="${scenario#generation-}"
         generation_arg=' supra_journal_generation=1'
-        if [[ "$scenario" = generation-assess-* ]]; then
+        if [[ "$scenario" = generation-assess-* || "$scenario" = generation-auto-* ]]; then
             mode=assess
             expected=after
-            if [[ "$scenario" = generation-assess-database ]]; then
+            if [[ "$scenario" = generation-assess-database || "$scenario" = generation-auto-database ]]; then
                 fault=database
                 expected=reject
                 generation_arg+=" supra_generation_fault=$fault"
@@ -55,13 +55,17 @@ PY
         phase=journal-previous
         name=previous
         if [[ "$role" = layer ]]; then version=2; phase=journal-trial; name=candidate; fi
+        bless_flag=systemd.mask=systemd-bless-boot.service
+        if [[ "$scenario" = generation-auto-* && "$role" = layer ]]; then
+            bless_flag=supra_generation_auto=1
+        fi
         cat > "$lab/stage/lab/$name.conf" <<CONF
 title SupraLINUX journal $role
 sort-key supra
 version $version
 linux /vmlinuz-linux-lts
 initrd /initramfs-linux-lts.img
-options systemd.gpt_auto=0 root=LABEL=SUPRA_BTRFS_ROOT rootfstype=btrfs rootflags=subvol=immutable/$role ro console=ttyS0 systemd.unit=multi-user.target systemd.mask=serial-getty@ttyS0.service systemd.mask=systemd-bless-boot.service supra_immutable_boot=1 supra_immutable_uefi=1 supra_immutable_journal=1 supra_journal_fault=$mode supra_immutable_phase=$phase$generation_arg
+options systemd.gpt_auto=0 root=LABEL=SUPRA_BTRFS_ROOT rootfstype=btrfs rootflags=subvol=immutable/$role ro console=ttyS0 systemd.unit=multi-user.target systemd.mask=serial-getty@ttyS0.service $bless_flag supra_immutable_boot=1 supra_immutable_uefi=1 supra_immutable_journal=1 supra_journal_fault=$mode supra_immutable_phase=$phase$generation_arg
 CONF
     done
     cp "$lab/stage/lab/"{previous,candidate}.conf "$case_dir/"
@@ -149,7 +153,9 @@ PY
     python3 tools/layer-lab/arch_journal_evidence.py verify "$expected" "$prefix" "$case_dir" "$mode"
     if [[ -n "$generation_arg" ]]; then
         if [[ "$mode" = assess ]]; then
-            python3 tools/layer-lab/arch_journal_assessment_evidence.py "$expected" "$prefix" "$case_dir"
+            automatic=0
+            if [[ "$scenario" = generation-auto-* ]]; then automatic=1; fi
+            python3 tools/layer-lab/arch_journal_assessment_evidence.py "$expected" "$prefix" "$case_dir" "$automatic"
         elif [[ -n "$fault" ]]; then
             python3 tools/layer-lab/arch_journal_generation_fault_evidence.py "$fault" "$prefix" "$case_dir"
         else

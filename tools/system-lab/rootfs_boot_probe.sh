@@ -8,6 +8,9 @@ systemctl is-active --quiet multi-user.target
 if grep -qw supra_immutable_auto_bless=1 /proc/cmdline; then
     source /usr/local/libexec/supra-immutable-auto
     immutable_auto_observe
+elif grep -qw supra_generation_auto=1 /proc/cmdline; then
+    grep -qw supra_immutable_journal=1 /proc/cmdline
+    /usr/local/libexec/supra-arch-journal observe
 elif grep -qw supra_immutable_boot=1 /proc/cmdline; then
     /usr/local/libexec/supra-immutable-boot
     if grep -qw supra_immutable_journal=1 /proc/cmdline; then

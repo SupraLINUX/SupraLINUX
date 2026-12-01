@@ -30,6 +30,28 @@ UNIT
 Environment=SYSTEMD_ESP_PATH=/run/supra-auto-esp
 UNIT
     ln -s ../supra-lab-health.service "$dir/multi-user.target.wants/supra-lab-health.service"
+    cat > "$dir/supra-generation-health.service" <<'UNIT'
+[Unit]
+Description=Supra disposable generation health assessment
+DefaultDependencies=no
+After=multi-user.target
+Before=boot-complete.target
+ConditionKernelCommandLine=supra_generation_auto=1
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/supra-arch-journal health
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=120
+UNIT
+    cat > "$dir/boot-complete.target.d/51-supra-generation-health.conf" <<'UNIT'
+[Unit]
+Requires=supra-generation-health.service
+After=supra-generation-health.service
+UNIT
+    ln -s ../supra-generation-health.service "$dir/multi-user.target.wants/supra-generation-health.service"
     test -f "$root/usr/lib/systemd/system/systemd-bless-boot.service"
 }
 

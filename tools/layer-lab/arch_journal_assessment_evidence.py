@@ -14,7 +14,7 @@ def canonical(value):
     return (json.dumps(value,sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
 
 
-def verify(expected,prefix,fixture):
+def verify(expected,prefix,fixture,automatic=False):
     def path(s):
         return Path(str(prefix)+"-"+s)
     def logs(p):
@@ -48,6 +48,19 @@ def verify(expected,prefix,fixture):
     for phase,steps,role in phases:
         lines=logs(phase)
         observations=reports(lines)
+        native=[line.removeprefix("SUPRA_ARCH_AUTO_ASSESS=") for line in lines if line.startswith("SUPRA_ARCH_AUTO_ASSESS=")]
+        if automatic and role=="layer":
+            [value]=native
+            step,state,rc,start,status=value.split(":")
+            wanted=("trial","active","0","good") if healthy and phase=="trial" else (
+                ("persist","active","0","clean") if healthy else
+                (steps[0],"failed","42","indeterminate" if phase=="trial" else "dirty"))
+            if (step,state,rc,status)!=wanted or (int(start)>0)!=(healthy and phase=="trial"):
+                raise ValueError("native service transaction mismatch")
+            if lines.index("SUPRA_ARCH_AUTO_ASSESS="+value)<=observations[-1][0]:
+                raise ValueError("observer preceded generation")
+        elif native:
+            raise ValueError("unexpected automatic observer")
         if [r["step"] for _,r in observations]!=steps:raise ValueError("wrong assessment sequence")
         for i,r in observations:
             expected_record={"mode":"assess","step":r["step"],"role":role,"inventory_sha256":inventories[role],
@@ -66,10 +79,10 @@ def verify(expected,prefix,fixture):
     if not prior.get("uefi_native_confirmation_verified" if healthy else "uefi_exhaustion_fallback_verified"):
         raise ValueError("missing native evidence")
     report={"schema":1,"healthy":healthy,"same_neutral_assessment_mode_verified":True,
-            "assessment_controls_native_confirmation_verified":True,"production_health_decision_verified":False,
+            "assessment_controls_native_confirmation_verified":True,"automatic_systemd_health_dependency_verified":automatic,"production_health_decision_verified":False,
             "physical_power_loss_verified":False,"records":result}
     path("assessment-report.json").write_text(json.dumps(report,sort_keys=True)+"\n")
     print(json.dumps(report,sort_keys=True))
 
 
-if __name__=="__main__":verify(sys.argv[1],sys.argv[2],Path(sys.argv[3]))
+if __name__=="__main__":verify(sys.argv[1],sys.argv[2],Path(sys.argv[3]),len(sys.argv)==5 and sys.argv[4]=="1")
