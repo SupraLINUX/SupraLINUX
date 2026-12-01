@@ -9,8 +9,24 @@ lab="$source/arch-journal"
 mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
-for mode in before after reject bless-crash rollback-crash; do
-    case_dir="$lab/$mode"
+install -m 0644 tools/config-lab/{configuration_merge,generation_contract,generation_migration,generation_publication}.py "$lab/stage/lab/"
+install -m 0644 tools/layer-lab/arch_journal_generation.py "$lab/stage/lab/"
+for scenario in before after reject bless-crash rollback-crash generation-after generation-reject; do
+    mode=$scenario
+    generation_arg=
+    if [[ "$scenario" = generation-* ]]; then
+        mode="${scenario#generation-}"
+        generation_arg=' supra_journal_generation=1'
+        printf '1\n' > "$lab/stage/lab/generation-enabled"
+        python3 - "$out" "$lab/stage/lab/generation-inventories.json" <<'PY'
+import hashlib,json,sys
+from pathlib import Path
+out,target=map(Path,sys.argv[1:])
+names={"staged":"rootfs-layer-base-before.txt","layer":"rootfs-layer-layer-installed.txt"}
+target.write_text(json.dumps({role:hashlib.sha256((out/name).read_bytes()).hexdigest() for role,name in names.items()},sort_keys=True)+"\n")
+PY
+    fi
+    case_dir="$lab/$scenario"
     mkdir "$case_dir"
     cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$case_dir/disk.raw"
     cp --reflink=auto --sparse=always "$source/uefi-state.raw" "$case_dir/state.raw"
@@ -26,10 +42,11 @@ sort-key supra
 version $version
 linux /vmlinuz-linux-lts
 initrd /initramfs-linux-lts.img
-options systemd.gpt_auto=0 root=LABEL=SUPRA_BTRFS_ROOT rootfstype=btrfs rootflags=subvol=immutable/$role ro console=ttyS0 systemd.unit=multi-user.target systemd.mask=serial-getty@ttyS0.service systemd.mask=systemd-bless-boot.service supra_immutable_boot=1 supra_immutable_uefi=1 supra_immutable_journal=1 supra_journal_fault=$mode supra_immutable_phase=$phase
+options systemd.gpt_auto=0 root=LABEL=SUPRA_BTRFS_ROOT rootfstype=btrfs rootflags=subvol=immutable/$role ro console=ttyS0 systemd.unit=multi-user.target systemd.mask=serial-getty@ttyS0.service systemd.mask=systemd-bless-boot.service supra_immutable_boot=1 supra_immutable_uefi=1 supra_immutable_journal=1 supra_journal_fault=$mode supra_immutable_phase=$phase$generation_arg
 CONF
     done
     cp "$lab/stage/lab/"{previous,candidate}.conf "$case_dir/"
+    if [[ -n "$generation_arg" ]]; then cp "$lab/stage/lab/generation-inventories.json" "$case_dir/"; fi
     printf '%s\n' "$mode" > "$lab/stage/lab/mode"
     mcopy -o -i "$case_dir/esp.fat" "$case_dir/previous.conf" ::/loader/entries/supra-immutable-staged.conf
     printf 'default supra-immutable-*\ntimeout 0\neditor no\nauto-entries no\nauto-firmware no\n' > "$case_dir/loader.conf"
@@ -53,7 +70,7 @@ PY
     # Only initial ESP installation from host. No further host writes.
     dd if="$case_dir/esp.fat" of="$case_dir/disk.raw" bs=1M seek=1 conv=notrunc status=none
     cp /usr/share/OVMF/OVMF_VARS_4M.fd "$case_dir/vars.fd"
-    prefix="$out/rootfs-arch-journal-$mode"
+    prefix="$out/rootfs-arch-journal-$scenario"
     args=(-accel kvm -machine q35 -cpu host -m 2048 -smp 2 -display none -monitor none -serial stdio -nic none -no-reboot
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
         -drive "if=pflash,format=raw,file=$case_dir/vars.fd"
@@ -111,5 +128,10 @@ PY
     sha256sum -c "$case_dir/runtime.sha256"
     sgdisk --verify "$case_dir/disk.raw" | tee "$prefix-gpt.txt"
     python3 tools/layer-lab/arch_journal_evidence.py verify "$mode" "$prefix" "$case_dir"
+    if [[ -n "$generation_arg" ]]; then
+        python3 tools/layer-lab/arch_journal_generation_evidence.py "$mode" "$prefix" "$case_dir"
+        # Only the new, private case copies; all evidence retained.
+        rm -- "$case_dir/disk.raw" "$case_dir/state.raw" "$case_dir/runtime.raw"
+    fi
 done
 sha256sum -c "$out/rootfs-layer-checkpoint.sha256"

@@ -33,7 +33,7 @@ def observe(directory,previous,candidate,name):
     sync_published(directory,candidate,name)
 
 def main():
-    mode,step=sys.argv[1:]
+    mode,step,role,inventory=sys.argv[1:]
     check(mode in ("before","after","reject","bless-crash","rollback-crash") and step in ("previous","trial","confirm","persist","exhausted","rollback","bless_barrier","recover_confirm"),"Invalid lab mode")
     previous=Path("/lab/previous.conf").read_bytes()
     candidate=Path("/lab/candidate.conf").read_bytes()
@@ -45,6 +45,10 @@ def main():
     pub=EntryPublication(directory,previous,candidate,previous_name=PREVIOUS,candidate_name=CANDIDATE)
     path=Path("/state/supra-journal")
     ids=(identity(previous),identity(candidate))
+    if Path('/lab/generation-enabled').is_file():
+        from arch_journal_generation import verify_generation
+        generation=verify_generation(mode,step,role,inventory,ids,path.exists())
+        emit('SUPRA_ARCH_JOURNAL_GENERATION='+json.dumps(generation,sort_keys=True,separators=(',',':')))
     if step=="previous" and not path.exists():
         check(pub.observe()=="previous","Unexpected initial entries")
         path.mkdir()
