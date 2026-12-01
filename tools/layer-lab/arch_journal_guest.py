@@ -34,7 +34,7 @@ def observe(directory,previous,candidate,name):
 
 def main():
     mode,step,role,inventory=sys.argv[1:]
-    check(mode in ("before","after","reject","bless-crash","rollback-crash") and step in ("previous","trial","confirm","persist","exhausted","rollback","bless_barrier","recover_confirm"),"Invalid lab mode")
+    check(mode in ("before","after","reject","bless-crash","rollback-crash","assess") and step in ("previous","trial","confirm","persist","exhausted","rollback","bless_barrier","recover_confirm"),"Invalid lab mode")
     previous=Path("/lab/previous.conf").read_bytes()
     candidate=Path("/lab/candidate.conf").read_bytes()
     assets=json.loads(Path("/lab/assets.json").read_text())
@@ -48,11 +48,25 @@ def main():
     fault_file=Path("/lab/generation-fault")
     fault=fault_file.read_text("ascii").strip() if fault_file.is_file() else None
     if fault is not None:
-        check(mode=="reject" and Path("/lab/generation-enabled").is_file(),"Fault must use isolated reject gate")
+        check(mode in ("reject","assess") and Path("/lab/generation-enabled").is_file(),"Fault must use isolated reject gate")
         from arch_journal_generation_fault import initial, reject, inject
+    assessment=None
     if Path('/lab/generation-enabled').is_file():
         from arch_journal_generation import verify_generation
-        if fault is not None and path.exists():
+        if mode=="assess":
+            from arch_journal_assessment import initialize, assess
+            if step=="previous" and not path.exists():
+                generation=verify_generation("after",step,role,inventory,ids,False)
+                generation["mode"]="assess"
+                initialize(generation,ids)
+                if fault is not None:
+                    initial(fault,generation,ids)
+            else:
+                assessment=assess(step,role,inventory,ids)
+                generation=assessment
+                if step in ("confirm","persist"):
+                    check(assessment["eligible"],"Cannot record confirmation for invalid generation")
+        elif fault is not None and path.exists():
             generation=reject(fault,step,role,inventory,ids)
         else:
             generation=verify_generation(mode,step,role,inventory,ids,path.exists())
@@ -73,8 +87,8 @@ def main():
                 if fault is not None:
                     evidence=inject(fault,ids)
                     emit("SUPRA_ARCH_GENERATION_FAULT="+json.dumps(evidence,sort_keys=True,separators=(',',':')))
-            if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync"),("reject","after_entry_sync"),("bless-crash","after_entry_sync"),("rollback-crash","after_entry_sync")):
-                emit("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash") else mode.upper()))
+            if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync"),("reject","after_entry_sync"),("bless-crash","after_entry_sync"),("rollback-crash","after_entry_sync"),("assess","after_entry_sync")):
+                emit("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash","assess") else mode.upper()))
                 while True:
                     time.sleep(1)
         pub.publish(j,checkpoint)
@@ -94,7 +108,7 @@ def main():
         check(pub.reconcile(j)=="record_observed_publication","Publication not reconciled")
     elif step=="trial":
         observe(directory,previous,candidate,TRIAL)
-        if mode in ("after","reject","bless-crash","rollback-crash"):
+        if mode in ("after","reject","bless-crash","rollback-crash","assess"):
             check(phase=="publish_intent","Expected interrupted publication intent")
             # Real EFI LoaderBootCountPath and booted role were checked by
             # caller; firmware has already decremented the counted entry.
@@ -104,11 +118,11 @@ def main():
             check(phase=="published" and recovery_action(records,"counted_candidate")=="await_health","Expected published intent")
     elif step=="exhausted":
         observe(directory,previous,candidate,EXHAUSTED)
-        check(mode in ("reject","rollback-crash") and phase=="published","Unexpected exhausted candidate")
+        check(mode in ("reject","rollback-crash","assess") and phase=="published","Unexpected exhausted candidate")
         # The candidate is still executing. Do not claim rollback yet.
     elif step=="rollback":
         observe(directory,previous,candidate,EXHAUSTED)
-        check(mode in ("reject","rollback-crash"),"Unexpected fallback")
+        check(mode in ("reject","rollback-crash","assess"),"Unexpected fallback")
         if phase=="published":
             check(recovery_action(records,"exhausted_fallback")=="record_rollback","Wrong fallback action")
             j.append(*ids,"rolled_back",expected_hash=digest(records[-1]))
@@ -143,6 +157,10 @@ def main():
         "asset_sha256":assets,"production_atomic_activation_verified":False,
         "physical_power_loss_verified":False},sort_keys=True))
 
+    if mode=="assess" and step in ("trial","exhausted"):
+        check(assessment is not None,"Missing assessment")
+        if not assessment["eligible"]:
+            return 42
     if interrupt_rollback:
         emit("SUPRA_ARCH_JOURNAL_ROLLBACK_INTERRUPT")
         while True:
@@ -153,4 +171,4 @@ def main():
             time.sleep(1)
 
 if __name__=="__main__":
-    main()
+    sys.exit(main())

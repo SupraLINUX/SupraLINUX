@@ -9,7 +9,8 @@ from deployment_journal import validate
 from entry_publication import identity
 from interrupt_vm import interrupt
 
-def verify(mode,prefix,fixture):
+def verify(mode,prefix,fixture,observed_mode=None):
+    observed_mode=observed_mode or mode
     def path(suffix):
         return Path(str(prefix)+"-"+suffix)
     inject=json.loads(path("injection.json").read_text())
@@ -59,7 +60,7 @@ def verify(mode,prefix,fixture):
                 raise ValueError("Wrong identities")
             if [x["phase"] for x in records]!=phases[:4 if r["step"] in ("previous","trial","exhausted","bless_barrier") else 5]:
                 raise ValueError("Wrong phases")
-            if r["mode"]!=mode or r["asset_sha256"]!=assets or r["physical_power_loss_verified"] or r["production_atomic_activation_verified"]:
+            if r["mode"]!=observed_mode or r["asset_sha256"]!=assets or r["physical_power_loss_verified"] or r["production_atomic_activation_verified"]:
                 raise ValueError("Invalid evidence")
         return reports
     if mode=="bless-crash":
@@ -111,10 +112,10 @@ def verify(mode,prefix,fixture):
 
 if __name__=="__main__":
     action,mode,prefix=sys.argv[1:4]
-    if mode not in ("before","after","reject","bless-crash","rollback-crash"): raise ValueError("Invalid mode")
+    if mode not in ("before","after","reject","bless-crash","rollback-crash","assess"): raise ValueError("Invalid mode")
     if action=="interrupt" and sys.argv[4]=="qemu-system-x86_64":
         with Path(prefix+"-interrupt-console.log").open("wb") as log:
-            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash") else mode.upper())).encode())
+            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash","assess") else mode.upper())).encode())
         Path(prefix+"-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
     elif action=="interrupt-bless" and mode=="bless-crash" and sys.argv[4]=="qemu-system-x86_64":
         with Path(prefix+"-bless-interrupted-console.log").open("wb") as log:
@@ -125,6 +126,6 @@ if __name__=="__main__":
             data=interrupt(sys.argv[4:],log,timeout=300,marker=b"SUPRA_ARCH_JOURNAL_ROLLBACK_INTERRUPT")
         Path(prefix+"-rollback-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
     elif action=="verify":
-        verify(mode,Path(prefix),Path(sys.argv[4]))
+        verify(mode,Path(prefix),Path(sys.argv[4]),sys.argv[5] if len(sys.argv)==6 else None)
     else:
         raise ValueError("Invalid action")

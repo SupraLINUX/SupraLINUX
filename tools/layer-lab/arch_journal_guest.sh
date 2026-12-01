@@ -27,7 +27,7 @@ test "$(findmnt -n -o SOURCE --mountpoint "$rt/esp")" = /dev/vda1
 cmp "$rt/esp/vmlinuz-linux-lts" /boot/vmlinuz-linux-lts
 cmp "$rt/esp/initramfs-linux-lts.img" /boot/initramfs-linux-lts.img
 mode=$(cat "$rt/lab/mode")
-case "$mode" in before|after|reject|bless-crash|rollback-crash) ;; *) exit 1 ;; esac
+case "$mode" in before|after|reject|bless-crash|rollback-crash|assess) ;; *) exit 1 ;; esac
 grep -qw "supra_journal_fault=$mode" /proc/cmdline
 if grep -qw supra_journal_generation=1 /proc/cmdline; then
     test -f "$rt/lab/generation-enabled"
@@ -37,7 +37,7 @@ fi
 if [[ -f "$rt/lab/generation-fault" ]]; then
     fault=$(cat "$rt/lab/generation-fault")
     case "$fault" in missing|identity|database|config) ;; *) exit 1 ;; esac
-    test "$mode" = reject
+    [[ "$mode" = reject || "$mode" = assess ]]
     grep -qw "supra_generation_fault=$fault" /proc/cmdline
 else
     if grep -q 'supra_generation_fault=' /proc/cmdline; then exit 1; fi
@@ -53,7 +53,7 @@ count=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b
 case "$role" in
     staged)
         test ! -e "$count"
-        if [[ ( "$mode" = reject || "$mode" = rollback-crash ) && -d "$rt/state/supra-journal" ]]; then
+        if [[ ( "$mode" = reject || "$mode" = rollback-crash || "$mode" = assess ) && -d "$rt/state/supra-journal" ]]; then
             run_journal rollback
         else
             run_journal previous
@@ -62,7 +62,31 @@ case "$role" in
     layer)
         if [[ -e "$count" ]]; then
             count_path=$(tail -c +5 "$count" | iconv -f UTF-16LE -t UTF-8 | tr -d '\000' | tr '\\' '/')
-            if [[ ( "$mode" = reject || "$mode" = rollback-crash ) ]]; then
+            if [[ "$mode" = assess ]]; then
+                case "$count_path" in
+                    /loader/entries/supra-immutable-layer+1-1.conf)
+                        test "$("$bless" status)" = indeterminate
+                        assessment_step=trial ;;
+                    /loader/entries/supra-immutable-layer+0-2.conf)
+                        test "$("$bless" status)" = dirty
+                        assessment_step=exhausted ;;
+                    *) exit 1 ;;
+                esac
+                result=0
+                run_journal "$assessment_step" || result=$?
+                case "$result" in
+                    0)
+                        test "$assessment_step" = trial
+                        printf '%s\n' SUPRA_ARCH_ASSESSMENT_ACCEPTED > /dev/ttyS0
+                        "$bless" good
+                        test "$("$bless" status)" = good
+                        printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD > /dev/ttyS0
+                        run_journal confirm ;;
+                    42)
+                        printf '%s\n' SUPRA_ARCH_ASSESSMENT_REJECTED SUPRA_ARCH_JOURNAL_HEALTH_REJECTED > /dev/ttyS0 ;;
+                    *) exit "$result" ;;
+                esac
+            elif [[ ( "$mode" = reject || "$mode" = rollback-crash ) ]]; then
                 # Deterministic laboratory health rejection; let firmware own
                 # the decrement. Never invoke good/bad or change boot choice.
                 case "$count_path" in

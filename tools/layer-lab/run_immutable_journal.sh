@@ -10,16 +10,26 @@ mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
 install -m 0644 tools/config-lab/{configuration_merge,generation_contract,generation_migration,generation_publication}.py "$lab/stage/lab/"
-install -m 0644 tools/layer-lab/{arch_journal_generation,arch_journal_generation_fault}.py "$lab/stage/lab/"
-for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity generation-fault-database generation-fault-config; do
+install -m 0644 tools/layer-lab/{arch_journal_generation,arch_journal_generation_fault,arch_journal_assessment}.py "$lab/stage/lab/"
+for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity generation-fault-database generation-fault-config generation-assess-healthy generation-assess-database; do
     mode=$scenario
     generation_arg=
     fault=
+    expected=
     rm -f -- "$lab/stage/lab/generation-fault"
     if [[ "$scenario" = generation-* ]]; then
         mode="${scenario#generation-}"
         generation_arg=' supra_journal_generation=1'
-        if [[ "$scenario" = generation-fault-* ]]; then
+        if [[ "$scenario" = generation-assess-* ]]; then
+            mode=assess
+            expected=after
+            if [[ "$scenario" = generation-assess-database ]]; then
+                fault=database
+                expected=reject
+                generation_arg+=" supra_generation_fault=$fault"
+                printf '%s\n' "$fault" > "$lab/stage/lab/generation-fault"
+            fi
+        elif [[ "$scenario" = generation-fault-* ]]; then
             mode=reject
             fault="${scenario#generation-fault-}"
             generation_arg+=" supra_generation_fault=$fault"
@@ -34,6 +44,7 @@ names={"staged":"rootfs-layer-base-before.txt","layer":"rootfs-layer-layer-insta
 target.write_text(json.dumps({role:hashlib.sha256((out/name).read_bytes()).hexdigest() for role,name in names.items()},sort_keys=True)+"\n")
 PY
     fi
+    expected=${expected:-$mode}
     case_dir="$lab/$scenario"
     mkdir "$case_dir"
     cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$case_dir/disk.raw"
@@ -110,7 +121,7 @@ PY
     else
         inspect interrupted supra-immutable-layer+2.conf
     fi
-    if [[ "$mode" = reject || "$mode" = rollback-crash ]]; then
+    if [[ "$expected" = reject || "$expected" = rollback-crash ]]; then
         phases=(trial exhausted fallback persist)
         if [[ "$mode" = rollback-crash ]]; then phases=(trial exhausted rollback-interrupted fallback persist); fi
     else
@@ -127,7 +138,7 @@ PY
             timeout 240 qemu-system-x86_64 "${args[@]}" 2>&1 | tee "$prefix-$phase-console.log"
         fi
         candidate=supra-immutable-layer.conf
-        if [[ "$mode" = reject || "$mode" = rollback-crash ]]; then
+        if [[ "$expected" = reject || "$expected" = rollback-crash ]]; then
             candidate=supra-immutable-layer+0-2.conf
             if [[ "$phase" = trial ]]; then candidate=supra-immutable-layer+1-1.conf; fi
         fi
@@ -135,9 +146,11 @@ PY
     done
     sha256sum -c "$case_dir/runtime.sha256"
     sgdisk --verify "$case_dir/disk.raw" | tee "$prefix-gpt.txt"
-    python3 tools/layer-lab/arch_journal_evidence.py verify "$mode" "$prefix" "$case_dir"
+    python3 tools/layer-lab/arch_journal_evidence.py verify "$expected" "$prefix" "$case_dir" "$mode"
     if [[ -n "$generation_arg" ]]; then
-        if [[ -n "$fault" ]]; then
+        if [[ "$mode" = assess ]]; then
+            python3 tools/layer-lab/arch_journal_assessment_evidence.py "$expected" "$prefix" "$case_dir"
+        elif [[ -n "$fault" ]]; then
             python3 tools/layer-lab/arch_journal_generation_fault_evidence.py "$fault" "$prefix" "$case_dir"
         else
             python3 tools/layer-lab/arch_journal_generation_evidence.py "$mode" "$prefix" "$case_dir"
