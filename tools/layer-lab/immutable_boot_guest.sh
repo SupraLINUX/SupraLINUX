@@ -38,7 +38,7 @@ if grep -qw supra_immutable_uefi=1 /proc/cmdline; then
         if [[ -e "$count_var" ]]; then
             count_path=$(tail -c +5 "$count_var" | iconv -f UTF-16LE -t UTF-8 | tr -d '\000' | tr '\\' '/')
             expected_count=/loader/entries/supra-immutable-layer+1-1.conf
-            if grep -qw supra_journal_fault=reject /proc/cmdline; then
+            if grep -qw supra_journal_fault=reject /proc/cmdline || grep -qw supra_journal_fault=rollback-crash /proc/cmdline; then
                 case "$count_path" in
                     /loader/entries/supra-immutable-layer+1-1.conf|/loader/entries/supra-immutable-layer+0-2.conf) ;;
                     *) exit 1 ;;

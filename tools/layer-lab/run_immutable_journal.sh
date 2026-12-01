@@ -9,7 +9,7 @@ lab="$source/arch-journal"
 mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
-for mode in before after reject bless-crash; do
+for mode in before after reject bless-crash rollback-crash; do
     case_dir="$lab/$mode"
     mkdir "$case_dir"
     cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$case_dir/disk.raw"
@@ -85,8 +85,9 @@ PY
     else
         inspect interrupted supra-immutable-layer+2.conf
     fi
-    if [[ "$mode" = reject ]]; then
+    if [[ "$mode" = reject || "$mode" = rollback-crash ]]; then
         phases=(trial exhausted fallback persist)
+        if [[ "$mode" = rollback-crash ]]; then phases=(trial exhausted rollback-interrupted fallback persist); fi
     else
         phases=(trial persist)
         if [[ "$mode" = bless-crash ]]; then phases=(bless-interrupted recover-confirm persist); fi
@@ -95,11 +96,13 @@ PY
         bash tools/system-lab/rootfs_kvm_access.sh "$prefix-$phase-kvm.txt"
         if [[ "$phase" = bless-interrupted ]]; then
             python3 tools/layer-lab/arch_journal_evidence.py interrupt-bless "$mode" "$prefix" qemu-system-x86_64 "${args[@]}"
+        elif [[ "$phase" = rollback-interrupted ]]; then
+            python3 tools/layer-lab/arch_journal_evidence.py interrupt-rollback "$mode" "$prefix" qemu-system-x86_64 "${args[@]}"
         else
             timeout 240 qemu-system-x86_64 "${args[@]}" 2>&1 | tee "$prefix-$phase-console.log"
         fi
         candidate=supra-immutable-layer.conf
-        if [[ "$mode" = reject ]]; then
+        if [[ "$mode" = reject || "$mode" = rollback-crash ]]; then
             candidate=supra-immutable-layer+0-2.conf
             if [[ "$phase" = trial ]]; then candidate=supra-immutable-layer+1-1.conf; fi
         fi

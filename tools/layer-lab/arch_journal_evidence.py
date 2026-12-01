@@ -13,11 +13,11 @@ def verify(mode,prefix,fixture):
     def path(suffix):
         return Path(str(prefix)+"-"+suffix)
     inject=json.loads(path("injection.json").read_text())
-    if inject!={"marker":"SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash") else mode.upper()),"signal":"SIGKILL","returncode":-9}:
+    if inject!={"marker":"SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash") else mode.upper()),"signal":"SIGKILL","returncode":-9}:
         raise ValueError("Incorrect interruption")
     ids=tuple(identity((fixture/f"{name}.conf").read_bytes()) for name in ("previous","candidate"))
     assets=json.loads((fixture/"assets.json").read_text())
-    phases=["prepared","staged","publish_intent","published","rolled_back" if mode=="reject" else "confirmed"]
+    phases=["prepared","staged","publish_intent","published","rolled_back" if mode in ("reject","rollback-crash") else "confirmed"]
     def inspect(phase,steps,entry,interrupted=False):
         log=path(phase+"-console.log").read_text(errors="replace")
         lines=log.splitlines()
@@ -25,11 +25,15 @@ def verify(mode,prefix,fixture):
         if [r["step"] for r in reports]!=steps:
             raise ValueError("Unexpected report sequence: "+phase)
         if interrupted:
-            if "SUPRA_ARCH_JOURNAL_READY" in lines or "SUPRA_TARGET_BOOT_READY" in lines or lines.count("SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT")!=1:
+            checkpoint="SUPRA_ARCH_JOURNAL_ROLLBACK_INTERRUPT" if phase=="rollback-interrupted" else "SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT"
+            if "SUPRA_ARCH_JOURNAL_READY" in lines or "SUPRA_TARGET_BOOT_READY" in lines or lines.count(checkpoint)!=1:
                 raise ValueError("Confirmation interruption was not exact")
-            marker_index=lines.index("SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT")
-            barrier_index=next(i for i,line in enumerate(lines) if line.startswith("SUPRA_ARCH_JOURNAL_REPORT=") and json.loads(line.split("=",1)[1])["step"]=="bless_barrier")
-            if not lines.index("SUPRA_ARCH_JOURNAL_NATIVE_GOOD")<barrier_index<marker_index:
+            marker_index=lines.index(checkpoint)
+            step="rollback" if phase=="rollback-interrupted" else "bless_barrier"
+            barrier_index=next(i for i,line in enumerate(lines) if line.startswith("SUPRA_ARCH_JOURNAL_REPORT=") and json.loads(line.split("=",1)[1])["step"]==step)
+            if not barrier_index<marker_index:
+                raise ValueError("Wrong journal checkpoint order")
+            if step=="bless_barrier" and not lines.index("SUPRA_ARCH_JOURNAL_NATIVE_GOOD")<barrier_index:
                 raise ValueError("Wrong confirmation checkpoint order")
         elif "SUPRA_ARCH_JOURNAL_READY" not in lines or "SUPRA_TARGET_BOOT_READY" not in lines:
             raise ValueError("Incomplete boot: "+phase)
@@ -38,7 +42,7 @@ def verify(mode,prefix,fixture):
         selected=[line for line in lines if re.search(r"(?:^|: )SUPRA_IMMUTABLE_ENTRY="+re.escape(entry)+r"$",line)]
         if len(selected)!=1 or "SUPRA_IMMUTABLE_UEFI_READY" not in lines or "SUPRA_BOOT_PROBE_FAILED" in log:
             raise ValueError("Invalid EFI boot: "+phase)
-        if mode=="reject":
+        if mode in ("reject","rollback-crash"):
             if "SUPRA_ARCH_JOURNAL_NATIVE_GOOD" in lines:
                 raise ValueError("Rejected candidate blessed")
             if phase in ("trial","exhausted") and ("SUPRA_BLESS_COUNTED" not in lines or "SUPRA_ARCH_JOURNAL_HEALTH_REJECTED" not in lines):
@@ -73,14 +77,21 @@ def verify(mode,prefix,fixture):
         path("report.json").write_text(json.dumps(report,sort_keys=True)+"\n")
         print(json.dumps(report,sort_keys=True))
         return
-    if mode=="reject":
+    if mode in ("reject","rollback-crash"):
         trial=inspect("trial",["trial"],"supra-immutable-layer.conf")[0]
         exhausted=inspect("exhausted",["exhausted"],"supra-immutable-layer.conf")[0]
         fallback=inspect("fallback",["rollback"],"supra-immutable-staged.conf")[0]
         persisted=inspect("persist",["rollback"],"supra-immutable-staged.conf")[0]
         if trial["journal"]!=exhausted["journal"] or trial["journal"]!=fallback["journal"][:4] or fallback["journal"]!=persisted["journal"]:
             raise ValueError("Rollback journal changed")
+        if mode=="rollback-crash":
+            if json.loads(path("rollback-injection.json").read_text())!={"marker":"SUPRA_ARCH_JOURNAL_ROLLBACK_INTERRUPT","signal":"SIGKILL","returncode":-9}:
+                raise ValueError("Missing rollback interruption")
+            interrupted=inspect("rollback-interrupted",["rollback"],"supra-immutable-staged.conf",interrupted=True)[0]
+            if interrupted["journal"]!=fallback["journal"]:
+                raise ValueError("Terminal rollback lost or rewritten")
         report={"mode":mode,"actual_arch_guest_publication_verified":True,"uefi_exhaustion_fallback_verified":True,
+                "terminal_rollback_interruption_verified":mode=="rollback-crash",
                 "rejected_candidate_never_confirmed_verified":True,"journal_records":5,
                 "rollback_persisted_verified":True,"asset_sha256":assets,
                 "physical_power_loss_verified":False,"production_atomic_activation_verified":False}
@@ -100,15 +111,19 @@ def verify(mode,prefix,fixture):
 
 if __name__=="__main__":
     action,mode,prefix=sys.argv[1:4]
-    if mode not in ("before","after","reject","bless-crash"): raise ValueError("Invalid mode")
+    if mode not in ("before","after","reject","bless-crash","rollback-crash"): raise ValueError("Invalid mode")
     if action=="interrupt" and sys.argv[4]=="qemu-system-x86_64":
         with Path(prefix+"-interrupt-console.log").open("wb") as log:
-            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash") else mode.upper())).encode())
+            data=interrupt(sys.argv[4:],log,timeout=300,marker=("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash") else mode.upper())).encode())
         Path(prefix+"-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
     elif action=="interrupt-bless" and mode=="bless-crash" and sys.argv[4]=="qemu-system-x86_64":
         with Path(prefix+"-bless-interrupted-console.log").open("wb") as log:
             data=interrupt(sys.argv[4:],log,timeout=300,marker=b"SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT")
         Path(prefix+"-bless-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
+    elif action=="interrupt-rollback" and mode=="rollback-crash" and sys.argv[4]=="qemu-system-x86_64":
+        with Path(prefix+"-rollback-interrupted-console.log").open("wb") as log:
+            data=interrupt(sys.argv[4:],log,timeout=300,marker=b"SUPRA_ARCH_JOURNAL_ROLLBACK_INTERRUPT")
+        Path(prefix+"-rollback-injection.json").write_text(json.dumps(data,sort_keys=True)+"\n")
     elif action=="verify":
         verify(mode,Path(prefix),Path(sys.argv[4]))
     else:

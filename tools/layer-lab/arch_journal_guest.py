@@ -34,7 +34,7 @@ def observe(directory,previous,candidate,name):
 
 def main():
     mode,step=sys.argv[1:]
-    check(mode in ("before","after","reject","bless-crash") and step in ("previous","trial","confirm","persist","exhausted","rollback","bless_barrier","recover_confirm"),"Invalid lab mode")
+    check(mode in ("before","after","reject","bless-crash","rollback-crash") and step in ("previous","trial","confirm","persist","exhausted","rollback","bless_barrier","recover_confirm"),"Invalid lab mode")
     previous=Path("/lab/previous.conf").read_bytes()
     candidate=Path("/lab/candidate.conf").read_bytes()
     assets=json.loads(Path("/lab/assets.json").read_text())
@@ -56,8 +56,8 @@ def main():
         def checkpoint(name):
             if name=="after_entry_sync":
                 sync_published(directory,candidate,CANDIDATE)
-            if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync"),("reject","after_entry_sync"),("bless-crash","after_entry_sync")):
-                emit("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash") else mode.upper()))
+            if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync"),("reject","after_entry_sync"),("bless-crash","after_entry_sync"),("rollback-crash","after_entry_sync")):
+                emit("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash") else mode.upper()))
                 while True:
                     time.sleep(1)
         pub.publish(j,checkpoint)
@@ -66,6 +66,7 @@ def main():
     records=j.read()
     check(records and all((x["previous"],x["candidate"])==ids for x in records),"Journal identity mismatch")
     phase=records[-1]["phase"]
+    interrupt_rollback=False
     if step=="previous":
         check(mode=="before" and phase=="publish_intent" and pub.observe()=="previous","Unexpected previous recovery")
         check(pub.reconcile(j)=="inspect_unpublished_stage","Unexpected recovery action")
@@ -76,7 +77,7 @@ def main():
         check(pub.reconcile(j)=="record_observed_publication","Publication not reconciled")
     elif step=="trial":
         observe(directory,previous,candidate,TRIAL)
-        if mode in ("after","reject","bless-crash"):
+        if mode in ("after","reject","bless-crash","rollback-crash"):
             check(phase=="publish_intent","Expected interrupted publication intent")
             # Real EFI LoaderBootCountPath and booted role were checked by
             # caller; firmware has already decremented the counted entry.
@@ -86,14 +87,15 @@ def main():
             check(phase=="published" and recovery_action(records,"counted_candidate")=="await_health","Expected published intent")
     elif step=="exhausted":
         observe(directory,previous,candidate,EXHAUSTED)
-        check(mode=="reject" and phase=="published","Unexpected exhausted candidate")
+        check(mode in ("reject","rollback-crash") and phase=="published","Unexpected exhausted candidate")
         # The candidate is still executing. Do not claim rollback yet.
     elif step=="rollback":
         observe(directory,previous,candidate,EXHAUSTED)
-        check(mode=="reject","Unexpected fallback")
+        check(mode in ("reject","rollback-crash"),"Unexpected fallback")
         if phase=="published":
             check(recovery_action(records,"exhausted_fallback")=="record_rollback","Wrong fallback action")
             j.append(*ids,"rolled_back",expected_hash=digest(records[-1]))
+            interrupt_rollback=mode=="rollback-crash"
         else:
             check(phase=="rolled_back" and recovery_action(records,"exhausted_fallback")=="terminal_consistent","Wrong terminal fallback")
     elif step=="bless_barrier":
@@ -124,6 +126,10 @@ def main():
         "asset_sha256":assets,"production_atomic_activation_verified":False,
         "physical_power_loss_verified":False},sort_keys=True))
 
+    if interrupt_rollback:
+        emit("SUPRA_ARCH_JOURNAL_ROLLBACK_INTERRUPT")
+        while True:
+            time.sleep(1)
     if step=="bless_barrier":
         emit("SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT")
         while True:
