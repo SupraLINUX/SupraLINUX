@@ -14,7 +14,7 @@ install -m 0644 tools/layer-lab/arch_generation_guest.py "$lab/stage/lab/"
 python3 tools/layer-lab/arch_generation_evidence.py identities "$out/rootfs-generation-source.sha256" "$out/rootfs-layer-base-before.txt" "$out/rootfs-layer-layer-installed.txt" "$lab/stage/lab/identities.json"
 cp "$lab/stage/lab/identities.json" "$out/rootfs-generation-identities.json"
 truncate -s 512M "$lab/runtime.raw"
-mke2fs -q -F -t ext4 -L SUPRA_GENERATION_RT -d "$lab/stage" "$lab/runtime.raw"
+mke2fs -q -F -t ext4 -L SUPRA_GEN_RT -d "$lab/stage" "$lab/runtime.raw"
 sha256sum "$lab/runtime.raw" > "$out/rootfs-generation-runtime.sha256"
 for mode in before after; do
     case_dir="$lab/$mode"

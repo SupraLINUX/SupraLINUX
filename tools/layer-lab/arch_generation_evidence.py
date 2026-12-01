@@ -20,6 +20,19 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def expected_config_hashes():
+    # Independent fixture oracle, no import from the guest merge planner.
+    def tree(prefs, theme):
+        records=[["demo","directory",493,0,0,""],
+                 ["demo/preferences.conf","file",420,0,0,prefs.hex()],
+                 ["demo/theme.conf","file",420,0,0,theme.hex()]]
+        return sha(json.dumps([1,records],ensure_ascii=True,separators=(",",":")).encode("ascii"))
+    return {"old_default":tree(b"default",b"old"),
+            "observed_local":tree(b"user",b"old"),
+            "new_default":tree(b"default",b"new"),
+            "candidate_config_sha256":tree(b"user",b"new")}
+
+
 def identities(checkpoint, old, new):
     result={}
     for role,path in (("staged",old),("layer",new)):
@@ -55,6 +68,8 @@ def parse(log, mode, phase, ids):
     for k in ("source_sha256","candidate_sha256","config_sha256"):
         if re.fullmatch(r"[0-9a-f]{64}",result[k]) is None:
             raise ValueError("invalid file digest")
+    if result["config_sha256"]!=expected_config_hashes()["candidate_config_sha256"]:
+        raise ValueError("candidate configuration oracle mismatch")
     if result["source_rows"]!=SOURCE_ROWS:
         raise ValueError("source rows differ")
     expected=INITIAL_ROWS if phase in ("prepare","recover") else UPDATED_ROWS
@@ -71,6 +86,10 @@ def parse(log, mode, phase, ids):
         canonical=json.dumps(manifest,sort_keys=True,separators=(",",":"),ensure_ascii=True)+"\n"
         if result["manifest"]!=canonical or manifest["schema"]!=1 or manifest["domain"]!="demo-service-v1":
             raise ValueError("invalid canonical manifest")
+        if (manifest.get("source_schema"),manifest.get("candidate_schema"))!=(1,2):
+            raise ValueError("wrong service schema contract")
+        if any(manifest.get(k)!=v for k,v in expected_config_hashes().items()):
+            raise ValueError("manifest configuration inputs differ from oracle")
         if (manifest["previous_deployment"],manifest["candidate_deployment"])!=(ids["staged"]["deployment"],ids["layer"]["deployment"]):
             raise ValueError("manifest deployment identities differ")
         if manifest["candidate_config_sha256"]!=result["config_sha256"] or manifest["source_db_sha256"]!=result["source_sha256"]:

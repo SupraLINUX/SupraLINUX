@@ -4,7 +4,7 @@ set -Eeuo pipefail
 export LC_ALL=C
 grep -qw supra_immutable_generation=1 /proc/cmdline
 if grep -qw supra_immutable_uefi=1 /proc/cmdline; then exit 1; fi
-test "$(blkid -s LABEL -o value /dev/vdc)" = SUPRA_GENERATION_RT
+test "$(blkid -s LABEL -o value /dev/vdc)" = SUPRA_GEN_RT
 test "$(blockdev --getro /dev/vdc)" = 1
 test "$(blkid -s LABEL -o value /dev/vdb)" = SUPRA_LAB_STATE
 if findmnt -rn -S /dev/vdc; then exit 1; fi
