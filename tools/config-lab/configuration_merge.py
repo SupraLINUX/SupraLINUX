@@ -59,13 +59,16 @@ def _snapshot(tree: Tree) -> dict[str, Entry]:
     return result
 
 
-def _identity(tree: Tree) -> str:
-    # Synthetic manifest only; not a signature or a safe secret log.
+def canonical_tree(tree: Tree) -> bytes:
+    """Versioned synthetic representation; never use to log real secrets."""
     records = [[path, e.kind, e.mode, e.uid, e.gid, e.data.hex()]
-               for path, e in sorted(tree.items())]
-    encoded = json.dumps([1, records], ensure_ascii=True,
-                         separators=(",", ":")).encode("ascii")
-    return sha256(encoded).hexdigest()
+               for path, e in sorted(_snapshot(tree).items())]
+    return json.dumps([1, records], ensure_ascii=True,
+                      separators=(",", ":")).encode("ascii")
+
+
+def _identity(tree: Tree) -> str:
+    return sha256(canonical_tree(tree)).hexdigest()
 
 
 @dataclass(frozen=True)
