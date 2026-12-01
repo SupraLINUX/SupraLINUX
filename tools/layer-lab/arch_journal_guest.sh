@@ -36,7 +36,7 @@ else
 fi
 if [[ -f "$rt/lab/generation-fault" ]]; then
     fault=$(cat "$rt/lab/generation-fault")
-    case "$fault" in missing|identity) ;; *) exit 1 ;; esac
+    case "$fault" in missing|identity|database|config) ;; *) exit 1 ;; esac
     test "$mode" = reject
     grep -qw "supra_generation_fault=$fault" /proc/cmdline
 else

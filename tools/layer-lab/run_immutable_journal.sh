@@ -11,7 +11,7 @@ bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
 install -m 0644 tools/config-lab/{configuration_merge,generation_contract,generation_migration,generation_publication}.py "$lab/stage/lab/"
 install -m 0644 tools/layer-lab/{arch_journal_generation,arch_journal_generation_fault}.py "$lab/stage/lab/"
-for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity; do
+for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity generation-fault-database generation-fault-config; do
     mode=$scenario
     generation_arg=
     fault=

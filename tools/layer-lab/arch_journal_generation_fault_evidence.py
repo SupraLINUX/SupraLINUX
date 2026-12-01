@@ -51,11 +51,18 @@ def verify(fault,prefix,fixture):
         manifest["previous_deployment"],manifest["candidate_deployment"]=ids[1],ids[0]
         changed=canonical(manifest)
         reason="identity_mismatch"
+    elif fault in ("database","config"):
+        changed=raw
+        reason="missing_"+fault
     else:
         raise ValueError("wrong fault")
     changed_hash=None if changed is None else sha(changed)
-    if mutation!={"fault":fault,"receipt_sha256":receipt_hash,
-                  "original_manifest_sha256":sha(raw),"fault_manifest_sha256":changed_hash}:
+    expected_mutation={"fault":fault,"receipt_sha256":receipt_hash,
+                       "original_manifest_sha256":sha(raw),"fault_manifest_sha256":changed_hash}
+    if fault in ("database","config"):
+        name,key=("candidate.db","candidate_db") if fault=="database" else ("candidate-config.json","config")
+        expected_mutation.update(removed_payload=name,original_payload_sha256=receipt[key])
+    if mutation!=expected_mutation:
         raise ValueError("wrong fault evidence")
     reports=[]
     for phase,step,role in (("trial","trial","layer"),("exhausted","exhausted","layer"),("fallback","rollback","staged"),("persist","rollback","staged")):
@@ -68,8 +75,8 @@ def verify(fault,prefix,fixture):
                   "fault":fault,"reason":reason,"candidate_eligible":False,
                   "selected_schema":1 if role=="staged" else None,
                   "selected_rows":[[1,"6f726967696e616c00ff"]] if role=="staged" else None,
-                  "source_sha256":receipt["source"],"candidate_sha256":receipt["candidate_db"],
-                  "config_sha256":receipt["config"],"receipt_sha256":receipt_hash,
+                  "source_sha256":receipt["source"],"candidate_sha256":None if fault=="database" else receipt["candidate_db"],
+                  "config_sha256":None if fault=="config" else receipt["config"],"receipt_sha256":receipt_hash,
                   "fault_manifest_sha256":changed_hash,
                   "fault_manifest":None if changed is None else changed.decode("ascii")}
         if r!=expected:

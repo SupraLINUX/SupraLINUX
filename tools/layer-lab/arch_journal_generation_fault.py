@@ -21,7 +21,7 @@ def canonical(value):
 
 
 def initial(fault,report,ids):
-    if fault not in ("missing","identity") or report["role"]!="staged" or report["step"]!="previous":
+    if fault not in ("missing","identity","database","config") or report["role"]!="staged" or report["step"]!="previous":
         raise ValueError("invalid fault setup")
     receipt={"fault":fault,"previous":ids[0],"candidate":ids[1],
              "source":report["source_sha256"],"candidate_db":report["candidate_sha256"],
@@ -60,12 +60,22 @@ def inject(fault,ids):
             stream.write(changed)
             stream.flush()
             os.fsync(stream.fileno())
+    elif fault in ("database","config"):
+        name,key=(CANDIDATE,"candidate_db") if fault=="database" else (CONFIG,"config")
+        if digest(read_regular(ROOT/name))!=rec[key]:
+            raise ValueError("unexpected pre-fault payload")
+        (ROOT/name).unlink()
+        changed=raw
     else:
         raise ValueError("unknown fault")
     sync_directory(ROOT)
-    return {"fault":fault,"receipt_sha256":digest(read_regular(RECEIPT)),
-            "original_manifest_sha256":rec["manifest"],
-            "fault_manifest_sha256":None if changed is None else digest(changed)}
+    evidence={"fault":fault,"receipt_sha256":digest(read_regular(RECEIPT)),
+              "original_manifest_sha256":rec["manifest"],
+              "fault_manifest_sha256":None if changed is None else digest(changed)}
+    if fault in ("database","config"):
+        evidence["removed_payload"]=name
+        evidence["original_payload_sha256"]=rec[key]
+    return evidence
 
 
 def reject(fault,step,role,inventory,ids):
@@ -80,10 +90,22 @@ def reject(fault,step,role,inventory,ids):
     local=fixture()[1]
     # Validate the previous generation independently of the broken candidate
     # publication marker. The receipt is only trusted within this private VM.
-    actual={key:digest(read_regular(ROOT/name)) for key,name in
-            (("source",SOURCE),("candidate_db",CANDIDATE),("config",CONFIG))}
-    if any(actual[k]!=rec[k] for k in actual) or read_settings(ROOT/SOURCE,1)!=SOURCE_ROWS or read_settings(ROOT/CANDIDATE,2)!=CANDIDATE_ROWS:
-        raise ValueError("unplanned fixture change")
+    absent={"database":"candidate_db","config":"config"}.get(fault)
+    actual={}
+    for key,name in (("source",SOURCE),("candidate_db",CANDIDATE),("config",CONFIG)):
+        target=ROOT/name
+        if key==absent:
+            if target.exists() or target.is_symlink():
+                raise ValueError("removed payload unexpectedly present")
+            actual[key]=None
+        else:
+            actual[key]=digest(read_regular(target))
+            if actual[key]!=rec[key]:
+                raise ValueError("unplanned fixture change")
+    if read_settings(ROOT/SOURCE,1)!=SOURCE_ROWS:
+        raise ValueError("source rows changed")
+    if absent!="candidate_db" and read_settings(ROOT/CANDIDATE,2)!=CANDIDATE_ROWS:
+        raise ValueError("candidate rows changed")
     if fault=="missing":
         if marker.exists() or marker.is_symlink() or observe(ROOT,item,local)!="unpublished":
             raise ValueError("missing marker was not rejected")
@@ -106,6 +128,19 @@ def reject(fault,step,role,inventory,ids):
         else:
             raise ValueError("mismatched marker accepted")
         reason="identity_mismatch"
+    elif fault in ("database","config"):
+        raw=read_regular(marker)
+        original=item.manifest(local,rec["source"],rec["candidate_db"])
+        if raw!=original or digest(raw)!=rec["manifest"]:
+            raise ValueError("original manifest not retained")
+        try:
+            observe(ROOT,item,local)
+        except ValueError as error:
+            if str(error)!="expected regular fixture file":
+                raise
+        else:
+            raise ValueError("absent payload accepted")
+        reason="missing_"+fault
     else:
         raise ValueError("unknown fault")
     return {"mode":"reject","step":step,"role":role,"inventory_sha256":inventory,
