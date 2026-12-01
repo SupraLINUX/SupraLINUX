@@ -34,6 +34,14 @@ if grep -qw supra_journal_generation=1 /proc/cmdline; then
 else
     test ! -e "$rt/lab/generation-enabled"
 fi
+if [[ -f "$rt/lab/generation-fault" ]]; then
+    fault=$(cat "$rt/lab/generation-fault")
+    case "$fault" in missing|identity) ;; *) exit 1 ;; esac
+    test "$mode" = reject
+    grep -qw "supra_generation_fault=$fault" /proc/cmdline
+else
+    if grep -q 'supra_generation_fault=' /proc/cmdline; then exit 1; fi
+fi
 inventory=$(cut -d' ' -f1 /etc/supra-lab-inventory.sha256)
 [[ "$inventory" =~ ^[a-f0-9]{64}$ ]]
 # An inherited serial fd bypasses journald's kernel prefix; the interrupt

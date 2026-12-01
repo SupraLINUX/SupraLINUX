@@ -45,9 +45,19 @@ def main():
     pub=EntryPublication(directory,previous,candidate,previous_name=PREVIOUS,candidate_name=CANDIDATE)
     path=Path("/state/supra-journal")
     ids=(identity(previous),identity(candidate))
+    fault_file=Path("/lab/generation-fault")
+    fault=fault_file.read_text("ascii").strip() if fault_file.is_file() else None
+    if fault is not None:
+        check(mode=="reject" and Path("/lab/generation-enabled").is_file(),"Fault must use isolated reject gate")
+        from arch_journal_generation_fault import initial, reject, inject
     if Path('/lab/generation-enabled').is_file():
         from arch_journal_generation import verify_generation
-        generation=verify_generation(mode,step,role,inventory,ids,path.exists())
+        if fault is not None and path.exists():
+            generation=reject(fault,step,role,inventory,ids)
+        else:
+            generation=verify_generation(mode,step,role,inventory,ids,path.exists())
+            if fault is not None:
+                initial(fault,generation,ids)
         emit('SUPRA_ARCH_JOURNAL_GENERATION='+json.dumps(generation,sort_keys=True,separators=(',',':')))
     if step=="previous" and not path.exists():
         check(pub.observe()=="previous","Unexpected initial entries")
@@ -60,6 +70,9 @@ def main():
         def checkpoint(name):
             if name=="after_entry_sync":
                 sync_published(directory,candidate,CANDIDATE)
+                if fault is not None:
+                    evidence=inject(fault,ids)
+                    emit("SUPRA_ARCH_GENERATION_FAULT="+json.dumps(evidence,sort_keys=True,separators=(',',':')))
             if (mode,name) in (("before","before_entry_rename"),("after","after_entry_sync"),("reject","after_entry_sync"),("bless-crash","after_entry_sync"),("rollback-crash","after_entry_sync")):
                 emit("SUPRA_GUEST_PUBLISH_"+("AFTER" if mode in ("reject","bless-crash","rollback-crash") else mode.upper()))
                 while True:

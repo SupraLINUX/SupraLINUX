@@ -10,13 +10,21 @@ mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
 install -m 0644 tools/config-lab/{configuration_merge,generation_contract,generation_migration,generation_publication}.py "$lab/stage/lab/"
-install -m 0644 tools/layer-lab/arch_journal_generation.py "$lab/stage/lab/"
-for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash; do
+install -m 0644 tools/layer-lab/{arch_journal_generation,arch_journal_generation_fault}.py "$lab/stage/lab/"
+for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity; do
     mode=$scenario
     generation_arg=
+    fault=
+    rm -f -- "$lab/stage/lab/generation-fault"
     if [[ "$scenario" = generation-* ]]; then
         mode="${scenario#generation-}"
         generation_arg=' supra_journal_generation=1'
+        if [[ "$scenario" = generation-fault-* ]]; then
+            mode=reject
+            fault="${scenario#generation-fault-}"
+            generation_arg+=" supra_generation_fault=$fault"
+            printf '%s\n' "$fault" > "$lab/stage/lab/generation-fault"
+        fi
         printf '1\n' > "$lab/stage/lab/generation-enabled"
         python3 - "$out" "$lab/stage/lab/generation-inventories.json" <<'PY'
 import hashlib,json,sys
@@ -129,7 +137,11 @@ PY
     sgdisk --verify "$case_dir/disk.raw" | tee "$prefix-gpt.txt"
     python3 tools/layer-lab/arch_journal_evidence.py verify "$mode" "$prefix" "$case_dir"
     if [[ -n "$generation_arg" ]]; then
-        python3 tools/layer-lab/arch_journal_generation_evidence.py "$mode" "$prefix" "$case_dir"
+        if [[ -n "$fault" ]]; then
+            python3 tools/layer-lab/arch_journal_generation_fault_evidence.py "$fault" "$prefix" "$case_dir"
+        else
+            python3 tools/layer-lab/arch_journal_generation_evidence.py "$mode" "$prefix" "$case_dir"
+        fi
         # Only the new, private case copies; all evidence retained.
         rm -- "$case_dir/disk.raw" "$case_dir/state.raw" "$case_dir/runtime.raw"
     fi
