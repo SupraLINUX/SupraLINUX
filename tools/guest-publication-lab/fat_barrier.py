@@ -6,7 +6,9 @@ from pathlib import Path
 
 def sync_published(directory, expected, name="supra-candidate+2.conf"):
     if name not in {"supra-candidate+2.conf", "supra-immutable-layer+2.conf",
-                    "supra-immutable-layer+1-1.conf", "supra-immutable-layer+0-2.conf", "supra-immutable-layer.conf"}:
+                    "supra-immutable-layer+1-1.conf", "supra-immutable-layer+0-2.conf", "supra-immutable-layer.conf",
+                    "supra-history-b+2.conf", "supra-history-b+1-1.conf", "supra-history-b.conf",
+                    "supra-history-c+2.conf", "supra-history-c+1-1.conf", "supra-history-c+0-2.conf"}:
         raise ValueError("Unknown lab entry")
     directory = Path(directory)
     target = directory / name

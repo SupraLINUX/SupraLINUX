@@ -5,7 +5,16 @@ trap 'rc=$?; printf "SUPRA_BOOT_PROBE_ERROR line=%s exit=%s command=%s\n" "$LINE
 export LC_ALL=C
 test "$(cat /proc/1/comm)" = systemd
 systemctl is-active --quiet multi-user.target
-if grep -qw supra_immutable_auto_bless=1 /proc/cmdline; then
+if grep -qw supra_history_lab=1 /proc/cmdline; then
+    # Dedicated runtime; never execute code from the persistent state disk.
+    test "$(blkid -s LABEL -o value /dev/vdc)" = SUPRA_HIST_RT
+    test "$(blockdev --getro /dev/vdc)" = 1
+    rt=$(mktemp -d /run/supra-history.XXXXXX)
+    mount -t ext4 -o ro,nosuid,nodev /dev/vdc "$rt"
+    bash "$rt/lab/history_guest.sh" "$rt"
+    umount "$rt"
+    rmdir "$rt"
+elif grep -qw supra_immutable_auto_bless=1 /proc/cmdline; then
     source /usr/local/libexec/supra-immutable-auto
     immutable_auto_observe
 elif grep -qw supra_generation_auto=1 /proc/cmdline; then

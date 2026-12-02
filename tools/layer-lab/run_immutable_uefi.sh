@@ -68,3 +68,5 @@ bash tools/layer-lab/run_immutable_bootcount.sh "$work" "$out"
 
 # Reuse the validated private Arch layout for guest publication and native confirmation.
 bash tools/layer-lab/run_immutable_journal.sh "$work" "$out"
+# Sequential transactions on a single isolated ESP, state disk and OVMF vars.
+bash tools/layer-lab/run_immutable_history.sh "$work" "$out"

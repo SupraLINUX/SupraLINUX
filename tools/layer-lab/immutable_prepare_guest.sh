@@ -52,6 +52,14 @@ for role in staged layer; do
     btrfs property set -ts "$root" ro true
     test "$(btrfs property get -ts "$root" ro)" = ro=true
 done
+# Distinct third read-only root for the sequential history experiment.
+# Same frozen package closure as layer, different root and BLS identity.
+next="$top/immutable/layer-next"
+btrfs subvolume snapshot "$top/immutable/layer" "$next"
+sed 's@subvol=immutable/layer @subvol=immutable/layer-next @' "$root/etc/fstab" > "$next/etc/fstab"
+printf '%s\n' layer-next > "$next/etc/supra-lab-deployment"
+btrfs property set -ts "$next" ro true
+test "$(btrfs property get -ts "$next" ro)" = ro=true
 sync
 btrfs filesystem sync "$top"
 btrfs filesystem sync "$state"
