@@ -64,7 +64,7 @@ def main():
             else:
                 assessment=assess(step,role,inventory,ids)
                 generation=assessment
-                if step in ("confirm","persist"):
+                if step in ("confirm","persist","bless_barrier","recover_confirm"):
                     check(assessment["eligible"],"Cannot record confirmation for invalid generation")
         elif fault is not None and path.exists():
             generation=reject(fault,step,role,inventory,ids)
@@ -131,13 +131,13 @@ def main():
             check(phase=="rolled_back" and recovery_action(records,"exhausted_fallback")=="terminal_consistent","Wrong terminal fallback")
     elif step=="bless_barrier":
         observe(directory,previous,candidate,GOOD)
-        check(mode=="bless-crash" and phase=="published","Wrong interrupted confirmation boundary")
+        check(mode in ("bless-crash","assess") and phase=="published","Wrong interrupted confirmation boundary")
         check(recovery_action(records,"confirmed_candidate")=="record_confirmed","Wrong recovery action")
         # Native bless is already successful. FAT barrier finished, journal
         # still published. No confirmed record is written at this checkpoint.
     elif step=="recover_confirm":
         observe(directory,previous,candidate,GOOD)
-        check(mode=="bless-crash","Unexpected confirmation recovery")
+        check(mode in ("bless-crash","assess"),"Unexpected confirmation recovery")
         if phase=="published":
             check(recovery_action(records,"confirmed_candidate")=="record_confirmed","Wrong recovery action")
             j.append(*ids,"confirmed",expected_hash=digest(records[-1]))

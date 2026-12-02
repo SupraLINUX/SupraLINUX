@@ -34,8 +34,10 @@ def verify(expected,prefix,fixture,automatic=False):
         raise ValueError("wrong initial manifest")
     receipt={"previous":ids[0],"candidate":ids[1],"source":initial["source_sha256"],
              "candidate_db":initial["candidate_sha256"],"config":initial["config_sha256"],"manifest":initial["manifest_sha256"]}
-    healthy=expected=="after"
-    if not healthy and expected!="reject":raise ValueError("unexpected outcome")
+    interrupted=expected=="bless-crash"
+    healthy=expected in ("after","bless-crash")
+    if (interrupted and not automatic) or (not healthy and expected!="reject"):
+        raise ValueError("unexpected outcome")
     faults=[(i,json.loads(l.split("=",1)[1])) for i,l in enumerate(lines) if l.startswith("SUPRA_ARCH_GENERATION_FAULT=")]
     if healthy and faults:raise ValueError("healthy case mutated")
     if not healthy:
@@ -44,16 +46,32 @@ def verify(expected,prefix,fixture,automatic=False):
             raise ValueError("wrong injected payload")
     phases=[("trial",["trial","confirm"],"layer"),("persist",["persist"],"layer")] if healthy else [
         ("trial",["trial"],"layer"),("exhausted",["exhausted"],"layer"),("fallback",["rollback"],"staged"),("persist",["rollback"],"staged")]
+    if interrupted:
+        phases=[("bless-interrupted",["trial","bless_barrier"],"layer"),
+                ("recover-confirm",["recover_confirm"],"layer"),("persist",["recover_confirm"],"layer")]
     result=[]
     for phase,steps,role in phases:
         lines=logs(phase)
         observations=reports(lines)
         native=[line.removeprefix("SUPRA_ARCH_AUTO_ASSESS=") for line in lines if line.startswith("SUPRA_ARCH_AUTO_ASSESS=")]
-        if automatic and role=="layer":
+        if interrupted and phase=="bless-interrupted":
+            if native or "SUPRA_ARCH_JOURNAL_READY" in lines or "SUPRA_TARGET_BOOT_READY" in lines:
+                raise ValueError("unexpected completed interrupted boot")
+            if not lines.index("SUPRA_ARCH_JOURNAL_NATIVE_GOOD")<observations[-1][0]<lines.index("SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT"):
+                raise ValueError("wrong automatic interruption chronology")
+            if lines.count("SUPRA_ARCH_ASSESSMENT_ACCEPTED")!=1:
+                raise ValueError("missing assessment")
+            # Native unit provenance must be established before the cut.
+            starts=[line for line in lines if line.startswith("SUPRA_ARCH_AUTO_BEFORE_BARRIER=")]
+            if len(starts)!=1 or int(starts[0].split("=",1)[1])<=0:
+                raise ValueError("native service execution not established")
+            if not lines.index("SUPRA_ARCH_ASSESSMENT_ACCEPTED")<lines.index(starts[0])<lines.index("SUPRA_ARCH_JOURNAL_NATIVE_GOOD"):
+                raise ValueError("wrong native execution chronology")
+        elif automatic and role=="layer":
             [value]=native
             step,state,rc,start,status=value.split(":")
             wanted=("trial","active","0","good") if healthy and phase=="trial" else (
-                ("persist","active","0","clean") if healthy else
+                (("recover_confirm" if interrupted else "persist"),"active","0","clean") if healthy else
                 (steps[0],"failed","42","indeterminate" if phase=="trial" else "dirty"))
             if (step,state,rc,status)!=wanted or (int(start)>0)!=(healthy and phase=="trial"):
                 raise ValueError("native service transaction mismatch")
@@ -76,10 +94,10 @@ def verify(expected,prefix,fixture,automatic=False):
                     raise ValueError("native confirmation preceded assessment")
             result.append(r)
     prior=json.loads(path("report.json").read_text())
-    if not prior.get("uefi_native_confirmation_verified" if healthy else "uefi_exhaustion_fallback_verified"):
+    if not prior.get("confirmation_recovered_verified" if interrupted else "uefi_native_confirmation_verified" if healthy else "uefi_exhaustion_fallback_verified"):
         raise ValueError("missing native evidence")
     report={"schema":1,"healthy":healthy,"same_neutral_assessment_mode_verified":True,
-            "assessment_controls_native_confirmation_verified":True,"automatic_systemd_health_dependency_verified":automatic,"production_health_decision_verified":False,
+            "assessment_controls_native_confirmation_verified":True,"automatic_systemd_health_dependency_verified":automatic,"automatic_confirmation_interrupt_recovered_verified":interrupted,"production_health_decision_verified":False,
             "physical_power_loss_verified":False,"records":result}
     path("assessment-report.json").write_text(json.dumps(report,sort_keys=True)+"\n")
     print(json.dumps(report,sort_keys=True))

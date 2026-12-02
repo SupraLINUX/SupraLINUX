@@ -33,7 +33,7 @@ def initialize(report,ids):
 
 
 def assess(step,role,inventory,ids):
-    if (step,role) not in (("trial","layer"),("exhausted","layer"),("confirm","layer"),("persist","layer"),("rollback","staged")):
+    if (step,role) not in (("trial","layer"),("exhausted","layer"),("confirm","layer"),("persist","layer"),("bless_barrier","layer"),("recover_confirm","layer"),("rollback","staged")):
         raise ValueError("invalid assessment role")
     inventories=json.loads(Path("/lab/generation-inventories.json").read_text())
     if inventories.get(role)!=inventory:

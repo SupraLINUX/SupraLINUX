@@ -11,7 +11,7 @@ bash tools/guest-publication-lab/build.sh "$lab" runtime-only
 install -m 0644 tools/layer-lab/arch_journal_guest.py "$lab/stage/lab/"
 install -m 0644 tools/config-lab/{configuration_merge,generation_contract,generation_migration,generation_publication}.py "$lab/stage/lab/"
 install -m 0644 tools/layer-lab/{arch_journal_generation,arch_journal_generation_fault,arch_journal_assessment}.py "$lab/stage/lab/"
-for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity generation-fault-database generation-fault-config generation-assess-healthy generation-assess-database generation-auto-healthy generation-auto-database; do
+for scenario in before after reject bless-crash rollback-crash generation-after generation-reject generation-before generation-bless-crash generation-rollback-crash generation-fault-missing generation-fault-identity generation-fault-database generation-fault-config generation-assess-healthy generation-assess-database generation-auto-healthy generation-auto-database generation-auto-bless-crash; do
     mode=$scenario
     generation_arg=
     fault=
@@ -23,6 +23,7 @@ for scenario in before after reject bless-crash rollback-crash generation-after 
         if [[ "$scenario" = generation-assess-* || "$scenario" = generation-auto-* ]]; then
             mode=assess
             expected=after
+            if [[ "$scenario" = generation-auto-bless-crash ]]; then expected=bless-crash; fi
             if [[ "$scenario" = generation-assess-database || "$scenario" = generation-auto-database ]]; then
                 fault=database
                 expected=reject
@@ -58,6 +59,9 @@ PY
         bless_flag=systemd.mask=systemd-bless-boot.service
         if [[ "$scenario" = generation-auto-* && "$role" = layer ]]; then
             bless_flag=supra_generation_auto=1
+            if [[ "$scenario" = generation-auto-bless-crash ]]; then
+                bless_flag+=" supra_generation_auto_interrupt=1"
+            fi
         fi
         cat > "$lab/stage/lab/$name.conf" <<CONF
 title SupraLINUX journal $role
@@ -130,12 +134,12 @@ PY
         if [[ "$mode" = rollback-crash ]]; then phases=(trial exhausted rollback-interrupted fallback persist); fi
     else
         phases=(trial persist)
-        if [[ "$mode" = bless-crash ]]; then phases=(bless-interrupted recover-confirm persist); fi
+        if [[ "$expected" = bless-crash ]]; then phases=(bless-interrupted recover-confirm persist); fi
     fi
     for phase in "${phases[@]}"; do
         bash tools/system-lab/rootfs_kvm_access.sh "$prefix-$phase-kvm.txt"
         if [[ "$phase" = bless-interrupted ]]; then
-            python3 tools/layer-lab/arch_journal_evidence.py interrupt-bless "$mode" "$prefix" qemu-system-x86_64 "${args[@]}"
+            python3 tools/layer-lab/arch_journal_evidence.py interrupt-bless "$expected" "$prefix" qemu-system-x86_64 "${args[@]}"
         elif [[ "$phase" = rollback-interrupted ]]; then
             python3 tools/layer-lab/arch_journal_evidence.py interrupt-rollback "$mode" "$prefix" qemu-system-x86_64 "${args[@]}"
         else

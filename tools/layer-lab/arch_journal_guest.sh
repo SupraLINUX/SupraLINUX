@@ -95,6 +95,8 @@ if [[ "$action" != manual ]]; then
     test "$mode" = assess
     test -f "$rt/lab/generation-enabled"
     native=systemd-bless-boot.service
+    interrupt=0
+    if grep -qw supra_generation_auto_interrupt=1 /proc/cmdline; then interrupt=1; fi
     if [[ "$action" = health ]]; then
         if [[ -e "$count" ]]; then
             count_path=$(tail -c +5 "$count" | iconv -f UTF-16LE -t UTF-8 | tr -d '\000' | tr '\\' '/')
@@ -110,13 +112,14 @@ if [[ "$action" != manual ]]; then
         else
             test "$("$bless" status)" = clean
             step=persist
+            if [[ "$interrupt" = 1 ]]; then step=recover_confirm; fi
         fi
         result=0
         run_journal "$step" || result=$?
         case "$result:$step" in
             0:trial)
                 printf '%s\n' SUPRA_ARCH_ASSESSMENT_ACCEPTED > /dev/ttyS0 ;;
-            0:persist) ;;
+            0:persist|0:recover_confirm) ;;
             42:trial|42:exhausted)
                 printf '%s\n' SUPRA_ARCH_ASSESSMENT_REJECTED SUPRA_ARCH_JOURNAL_HEALTH_REJECTED > /dev/ttyS0 ;;
             *) exit 1 ;;
@@ -144,7 +147,14 @@ if [[ "$action" != manual ]]; then
             test "$(systemctl show -p Result --value "$native")" = success
             test "$(systemctl show -p ExecMainStatus --value "$native")" = 0
             test "$status" = good
+            if [[ "$interrupt" = 1 ]]; then printf 'SUPRA_ARCH_AUTO_BEFORE_BARRIER=%s\n' "$start" > /dev/ttyS0; fi
             printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD > /dev/ttyS0
+            if [[ "$interrupt" = 1 ]]; then
+                # Existing Python barrier verifies exact BLS content and
+                # durably syncs FAT, then waits for mandatory host SIGKILL.
+                run_journal bless_barrier
+                exit 1
+            fi
             run_journal confirm
             ;;
         failed:trial|failed:exhausted)
@@ -153,7 +163,7 @@ if [[ "$action" != manual ]]; then
             if systemctl is-active --quiet boot-complete.target; then exit 1; fi
             if [[ "$step" = trial ]]; then test "$status" = indeterminate; else test "$status" = dirty; fi
             ;;
-        active:persist)
+        active:persist|active:recover_confirm)
             test "$rc" = 0
             test "$start" = 0
             test "$status" = clean
