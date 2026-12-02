@@ -63,6 +63,7 @@ def validate(records):
 
 
 class Journal:
+    _validate = staticmethod(validate)
     def __init__(self, directory):
         self.directory = Path(directory)
         if not self.directory.is_dir():
@@ -99,7 +100,7 @@ class Journal:
             except (ValueError, UnicodeError, RecursionError) as exc:
                 raise InvalidJournal("Invalid record encoding") from exc
             records.append(value)
-        validate(records)
+        self._validate(records)
         return records
 
     def read(self):
@@ -121,7 +122,7 @@ class Journal:
                 raise InvalidJournal("Journal exhausted")
             record = {"schema": 1, "seq": seq, "previous_hash": actual, "previous": previous,
                       "candidate": candidate, "phase": phase}
-            validate(records + [record])
+            self._validate(records + [record])
             fd, temp = tempfile.mkstemp(prefix=".pending-", dir=self.directory)
             try:
                 with os.fdopen(fd, "wb") as stream:
