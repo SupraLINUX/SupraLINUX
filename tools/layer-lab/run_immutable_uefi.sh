@@ -66,7 +66,13 @@ python3 tools/layer-lab/immutable_uefi_evidence.py "$out"
 # Firmware-owned trial exhaustion and automatic previous deployment selection.
 bash tools/layer-lab/run_immutable_bootcount.sh "$work" "$out"
 
-# Reuse the validated private Arch layout for guest publication and native confirmation.
-bash tools/layer-lab/run_immutable_journal.sh "$work" "$out"
-# Sequential transactions on a single isolated ESP, state disk and OVMF vars.
-bash tools/layer-lab/run_immutable_history.sh "$work" "$out"
+# Independent private disks: run the new history gate first so an unrelated
+# late journal infrastructure failure cannot prevent its evidence.
+history_rc=0
+journal_rc=0
+bash tools/layer-lab/run_immutable_history.sh "$work" "$out" > "$out/rootfs-history-driver.log" 2>&1 || history_rc=$?
+cat "$out/rootfs-history-driver.log"
+bash tools/layer-lab/run_immutable_journal.sh "$work" "$out" > "$out/rootfs-arch-journal-driver.log" 2>&1 || journal_rc=$?
+cat "$out/rootfs-arch-journal-driver.log"
+printf '{"schema":1,"history_exit":%s,"journal_exit":%s}\n' "$history_rc" "$journal_rc" > "$out/rootfs-history-and-journal-exits.json"
+(( history_rc == 0 && journal_rc == 0 ))

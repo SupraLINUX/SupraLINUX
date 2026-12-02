@@ -3,6 +3,10 @@
 set -Eeuo pipefail
 export LC_ALL=C
 rt=$1
+grep -qw supra_history_lab=1 /proc/cmdline
+grep -qw systemd.gpt_auto=0 /proc/cmdline
+test "$(lsblk -dn -o PTTYPE /dev/vda)" = gpt
+test "$(lsblk -dn -o PARTTYPE /dev/vda1)" = c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 role=$(cat /etc/supra-lab-deployment)
 case "$role" in staged|layer|layer-next) ;; *) exit 1 ;; esac
 test "$(findmnt -n -o FSROOT /)" = "/immutable/$role"
@@ -30,6 +34,8 @@ if findmnt -rn -S /dev/vda1; then exit 1; fi
 mount -t btrfs -o subvolid=5,rw,nosuid,nodev,noexec /dev/vdb "$rt/state"
 mount -t vfat -o rw,nosuid,nodev,noexec /dev/vda1 "$rt/esp"
 trap 'umount "$rt/esp"; umount "$rt/state"' EXIT
+test "$(findmnt -n --nofsroot -o SOURCE --mountpoint "$rt/state")" = /dev/vdb
+test "$(findmnt -n -o SOURCE --mountpoint "$rt/esp")" = /dev/vda1
 cmp "$rt/esp/vmlinuz-linux-lts" /boot/vmlinuz-linux-lts
 cmp "$rt/esp/initramfs-linux-lts.img" /boot/initramfs-linux-lts.img
 efi=/sys/firmware/efi/efivars
