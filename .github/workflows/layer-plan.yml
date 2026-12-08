@@ -1,4 +1,7 @@
-name: Experimental package layer plan
+# The real frozen metadata/signature/plan gate is run in arch-snapshot.yml
+# against artifacts from that same workflow. This independent fast gate is
+# deliberately offline and cannot certify a real package plan.
+name: Offline package layer contracts
 on:
   push:
     branches: ['research/d00-atomic-validation']
@@ -6,33 +9,16 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
-  plan:
+  contracts:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Offline contract tests
-        run: python3 -m unittest discover -s tools/layer-lab -p 'test_*.py'
-      - name: Retrieve verified frozen metadata from approved GPT experiment
-        uses: actions/download-artifact@v4
-        with:
-          name: frozen-arch-snapshot
-          path: first
-          github-token: ${{ github.token }}
-          run-id: 46050297598
-      - uses: actions/download-artifact@v4
-        with:
-          name: snapshot-reproducibility
-          path: comparison
-          github-token: ${{ github.token }}
-          run-id: 46050297598
-      - name: Validate fixed additive fixture against real frozen databases
-        run: python3 tools/layer-lab/layer_plan.py distribution/images/experimental-base.json distribution/images/experimental-layer.json first comparison evidence/layer-plan.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: experimental-layer-plan
-          path: evidence/layer-plan.json
-          retention-days: 7
-          if-no-files-found: error
+        run: python3 -m unittest discover -v -s tools/layer-lab -p 'test_*.py'
+      - name: State the validation boundary
+        run: |
+          echo 'Offline contracts only. Real frozen package plan, signature verification and installation are covered by Frozen Arch snapshot probe.'
