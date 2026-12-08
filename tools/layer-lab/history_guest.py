@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 from deployment_history import History
+from deployment_admission import prepare, begin
 from deployment_status import BootState, Observation, snapshot
 from entry_publication import identity, read_regular, sync_directory
 from fat_barrier import sync_published
@@ -57,18 +58,20 @@ def main():
                   "assessment":assessment.value,"exhausted_candidate":exhausted,
                   "projection":asdict(projected)},sort_keys=True),file=serial,flush=True)
         return projected.journal_head
-    def append(previous,candidate,phase):
-        h.append(ids[previous],ids[candidate],phase,expected_hash=h.state().head)
-    def publish(previous,candidate,name):
-        for phase in ("prepared","staged","publish_intent"):
-            append(previous,candidate,phase)
+    def publish(previous,candidate,name,head):
         check(not (entries/name).exists(),"Candidate already exists")
+        obs=Observation(ids[ROLES.index(role)],BootState.CLEAN)
+        plan=prepare(h,obs,ids[candidate],expected_head=head)
+        check(plan.previous==ids[previous],"Wrong admitted base")
+        current=begin(h,obs,plan)
+        for phase in ("staged","publish_intent"):
+            current=h.append(ids[previous],ids[candidate],phase,expected_hash=current)
         fd,tmp=tempfile.mkstemp(prefix=".pending-",dir=entries)
         with os.fdopen(fd,"wb") as f:
             f.write(data[candidate]);f.flush();os.fsync(f.fileno())
         os.rename(tmp,entries/name)
         sync_published(entries,data[candidate],name)
-        append(previous,candidate,"published")
+        h.append(ids[previous],ids[candidate],"published",expected_hash=current)
     state=h.state()
     a,b,c=NAMES
     if action=="confirm":
@@ -83,8 +86,8 @@ def main():
         if role=="staged":
             check(count=="none" and status=="clean" and state.transactions==0,"Unexpected old fallback")
             observe({a:0})
-            report_status("before-publish-b",BootState.CLEAN,"no_transaction",True)
-            publish(0,1,B_COUNT)
+            head=report_status("before-publish-b",BootState.CLEAN,"no_transaction",True)
+            publish(0,1,B_COUNT,head)
             step="publish_b"
         elif role=="layer" and count=="/loader/entries/"+B_TRIAL:
             check(status=="indeterminate" and state.transactions==1 and state.phase=="published","Unexpected B trial")
@@ -96,8 +99,8 @@ def main():
             if state.transactions==1:
                 check(state.phase=="confirmed","Unexpected B terminal state")
                 observe({a:0,b:1})
-                report_status("before-publish-c",BootState.CLEAN,"terminal_consistent",True)
-                publish(1,2,C_COUNT)
+                head=report_status("before-publish-c",BootState.CLEAN,"terminal_consistent",True)
+                publish(1,2,C_COUNT,head)
                 step="publish_c"
             else:
                 observe({a:0,b:1,C_EXHAUSTED:2})
