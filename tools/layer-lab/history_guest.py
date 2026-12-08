@@ -1,5 +1,5 @@
 """Three distinct root identities, single history and ESP, no host writes after initialization."""
-import hashlib
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 from deployment_history import History
+from deployment_status import BootState, Observation, snapshot
 from entry_publication import identity, read_regular, sync_directory
 from fat_barrier import sync_published
 
@@ -42,6 +43,20 @@ def main():
         check(set(p.name for p in entries.iterdir())==set(names),"Unexpected ESP inventory")
         for name,index in names.items():
             check(read_regular(entries/name)==data[index],"BLS bytes changed")
+    def report_status(label, assessment, recommendation, idle=False, exhausted=None):
+        # Only called after the corresponding role, EFI count, native status
+        # and exact on-disk BLS inventory have been checked. The shell already
+        # verified immutable root, inventory and failed units. This is the
+        # history fixture's health policy, not production service health.
+        obs=Observation(ids[ROLES.index(role)],assessment,exhausted)
+        projected=snapshot(h,obs)
+        check(projected.recommendation==recommendation and projected.idle_consistent==idle,
+              "Unexpected deployment status "+label)
+        with os.fdopen(3,"w",closefd=False) as serial:
+            print("SUPRA_HISTORY_STATUS="+json.dumps({"label":label,
+                  "assessment":assessment.value,"exhausted_candidate":exhausted,
+                  "projection":asdict(projected)},sort_keys=True),file=serial,flush=True)
+        return projected.journal_head
     def append(previous,candidate,phase):
         h.append(ids[previous],ids[candidate],phase,expected_hash=h.state().head)
     def publish(previous,candidate,name):
@@ -60,42 +75,52 @@ def main():
         check(role=="layer" and count=="/loader/entries/"+B_TRIAL and status=="good" and state.phase=="published" and state.transactions==1,"Wrong native confirmation")
         observe({a:0,b:1})
         sync_published(entries,data[1],b)
-        append(0,1,"confirmed")
+        head=report_status("before-confirm-b",BootState.CONFIRMED,"record_confirmed")
+        h.append(ids[0],ids[1],"confirmed",expected_hash=head)
+        report_status("after-confirm-b",BootState.CONFIRMED,"terminal_consistent",True)
         step="confirm_b"
     elif action=="observe":
         if role=="staged":
             check(count=="none" and status=="clean" and state.transactions==0,"Unexpected old fallback")
             observe({a:0})
+            report_status("before-publish-b",BootState.CLEAN,"no_transaction",True)
             publish(0,1,B_COUNT)
             step="publish_b"
         elif role=="layer" and count=="/loader/entries/"+B_TRIAL:
             check(status=="indeterminate" and state.transactions==1 and state.phase=="published","Unexpected B trial")
             observe({a:0,B_TRIAL:1})
+            report_status("trial-b",BootState.COUNTED,"await_health")
             step="trial_b"
         elif role=="layer" and count=="none":
             check(status=="clean" and state.known_good==ids[1],"B not confirmed")
             if state.transactions==1:
                 check(state.phase=="confirmed","Unexpected B terminal state")
                 observe({a:0,b:1})
+                report_status("before-publish-c",BootState.CLEAN,"terminal_consistent",True)
                 publish(1,2,C_COUNT)
                 step="publish_c"
             else:
                 observe({a:0,b:1,C_EXHAUSTED:2})
                 if state.phase=="published":
-                    append(1,2,"rolled_back")
+                    head=report_status("before-rollback-c",BootState.FALLBACK,"record_rollback",exhausted=ids[2])
+                    h.append(ids[1],ids[2],"rolled_back",expected_hash=head)
+                    report_status("after-rollback-c",BootState.FALLBACK,"terminal_consistent",True,ids[2])
                     step="rollback_c"
                 else:
                     check(state.phase=="rolled_back","Unexpected terminal state")
+                    report_status("persist-b",BootState.FALLBACK,"terminal_consistent",True,ids[2])
                     step="persist_b"
         elif role=="layer-next":
             check(state.transactions==2 and state.phase=="published" and state.known_good==ids[1],"Wrong C transaction")
             if count=="/loader/entries/"+C_TRIAL:
                 check(status=="indeterminate","Wrong C trial")
                 observe({a:0,b:1,C_TRIAL:2})
+                report_status("trial-c",BootState.COUNTED,"await_health")
                 step="trial_c"
             else:
                 check(count=="/loader/entries/"+C_EXHAUSTED and status=="dirty","Wrong exhausted C")
                 observe({a:0,b:1,C_EXHAUSTED:2})
+                report_status("exhausted-c",BootState.EXHAUSTED,"await_fallback")
                 step="exhausted_c"
             # Deliberate lab rejection, not an assessment of package health.
         else: raise ValueError("Unexpected boot")

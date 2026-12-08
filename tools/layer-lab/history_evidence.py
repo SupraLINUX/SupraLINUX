@@ -28,7 +28,23 @@ def verify(prefix,lab):
     for i,(a,b,phase) in enumerate([(0,1,p) for p in ("prepared","staged","publish_intent","published","confirmed")]+[(1,2,p) for p in ("prepared","staged","publish_intent","published","rolled_back")],1):
         chain.append({"schema":1,"seq":i,"previous_hash":sha(canonical(chain[-1])) if chain else "0"*64,
                       "previous":ids[a],"candidate":ids[b],"phase":phase})
+    # Independent expectations; do not import the implementation under test.
+    # Each tuple carries label, assessment, exhausted identity index, journal
+    # prefix length, known-good index, active index, booted index, recommendation, idle.
+    projections={
+        "publish-b":[("before-publish-b","clean",None,0,0,None,0,"no_transaction",True)],
+        "trial-b":[("trial-b","counted",None,4,0,1,1,"await_health",False),
+                   ("before-confirm-b","confirmed",None,4,0,1,1,"record_confirmed",False),
+                   ("after-confirm-b","confirmed",None,5,1,None,1,"terminal_consistent",True)],
+        "publish-c":[("before-publish-c","clean",None,5,1,None,1,"terminal_consistent",True)],
+        "trial-c":[("trial-c","counted",None,9,1,2,2,"await_health",False)],
+        "exhausted-c":[("exhausted-c","exhausted",None,9,1,2,2,"await_fallback",False)],
+        "rollback-c":[("before-rollback-c","fallback",2,9,1,2,1,"record_rollback",False),
+                      ("after-rollback-c","fallback",2,10,1,None,1,"terminal_consistent",True)],
+        "persist-b":[("persist-b","fallback",2,10,1,None,1,"terminal_consistent",True)],
+    }
     observations=[]
+    status_observations=[]
     for phase,steps,names in expected:
         lines=Path(prefix+"-"+phase+"-console.log").read_text(errors="replace").splitlines()
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_HISTORY_REPORT=")]
@@ -41,6 +57,23 @@ def verify(prefix,lab):
             if report!={"step":step,"role":role,"selected":selected,"count":count,"status":status,"inventory":inv[role],
                         "known_good":ids[good],"records":chain[:n]}:
                 raise ValueError("Wrong history "+step)
+        statuses=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_HISTORY_STATUS=")]
+        wanted=[]
+        for label,assessment,exhausted,n,good,active,booted,recommendation,idle in projections[phase]:
+            wanted.append({"label":label,"assessment":assessment,
+                           "exhausted_candidate":None if exhausted is None else ids[exhausted],
+                           "projection":{"schema":1,"journal_head":sha(canonical(chain[n-1])) if n else "0"*64,
+                                         "known_good":ids[good],"active_candidate":None if active is None else ids[active],
+                                         "phase":chain[n-1]["phase"] if n else None,"transactions":0 if not n else 1 if n<=5 else 2,
+                                         "booted":ids[booted],"recommendation":recommendation,"idle_consistent":idle}})
+        if statuses!=wanted:
+            raise ValueError("Wrong deployment status evidence "+phase)
+        if phase=="trial-b":
+            native=lines.index("SUPRA_HISTORY_NATIVE_GOOD")
+            status_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_STATUS=")]
+            if not status_lines[0]<native<status_lines[1]<status_lines[2]:
+                raise ValueError("Confirmation projection before native good")
+        status_observations.extend(statuses)
         if lines.count("SUPRA_HISTORY_NATIVE_GOOD")!=(1 if phase=="trial-b" else 0):
             raise ValueError("Unexpected native good")
         entries=Path(prefix+"-"+phase+"-entries.txt").read_text().splitlines()
@@ -50,7 +83,9 @@ def verify(prefix,lab):
     result={"schema":1,"three_distinct_bls_identities":len(set(ids))==3,
             "native_consecutive_rollback_verified":True,"history_records":10,"boots":7,
             "known_good":ids[1],"physical_power_loss_verified":False,"production_health_verified":False,
-            "observations":observations}
+            "observations":observations,"deployment_status_verified":True,
+            "status_observation_count":len(status_observations),"status_observations":status_observations,
+            "production_observation_adapter_verified":False}
     Path(prefix+"-report.json").write_text(json.dumps(result,sort_keys=True)+"\n")
     print(json.dumps(result,sort_keys=True))
 
