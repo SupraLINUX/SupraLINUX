@@ -13,6 +13,7 @@ from deployment_journal import HEX, recovery_action
 
 class BootState(str, Enum):
     CLEAN = "clean"
+    CONFIRMED = "confirmed"
     COUNTED = "counted"
     EXHAUSTED = "exhausted"
     FALLBACK = "fallback"
@@ -22,12 +23,20 @@ class BootState(str, Enum):
 class Observation:
     booted: str
     assessment: BootState
+    exhausted_candidate: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.booted, str) or not HEX.fullmatch(self.booted):
             raise ValueError("invalid observed deployment identity")
         if not isinstance(self.assessment, BootState):
             raise ValueError("invalid native assessment")
+        if self.assessment is BootState.FALLBACK:
+            if (not isinstance(self.exhausted_candidate, str)
+                    or not HEX.fullmatch(self.exhausted_candidate)
+                    or self.exhausted_candidate == self.booted):
+                raise ValueError("fallback requires distinct exhausted identity")
+        elif self.exhausted_candidate is not None:
+            raise ValueError("unexpected exhausted identity")
 
 
 @dataclass(frozen=True)
@@ -49,6 +58,8 @@ def project(records, genesis: str, observation: Observation) -> Status:
     FALLBACK means the backend independently observed the exhausted latest
     candidate AND the actual previous deployment booted. CLEAN is an
     independently verified uncounted boot (not a health assertion).
+    CONFIRMED requires native confirmation and validated generation health;
+    a clean boot alone cannot recommend a new confirmation record.
     """
     if not isinstance(observation, Observation):
         raise ValueError("expected typed observation")
@@ -60,12 +71,14 @@ def project(records, genesis: str, observation: Observation) -> Status:
     if booted == previous:
         if assessment is BootState.CLEAN:
             observed = "previous"
-        elif assessment is BootState.FALLBACK and candidate is not None:
+        elif (assessment is BootState.FALLBACK and candidate is not None
+              and observation.exhausted_candidate == candidate):
             observed = "exhausted_fallback"
     elif booted == candidate:
         if assessment is BootState.COUNTED:
             observed = "counted_candidate"
-        elif assessment is BootState.CLEAN:
+        elif (assessment is BootState.CONFIRMED or
+              (assessment is BootState.CLEAN and state.phase == "confirmed")):
             observed = "confirmed_candidate"
     # An exhausted candidate still running is not a completed rollback.
     recommendation = "manual_review"
@@ -83,5 +96,5 @@ def project(records, genesis: str, observation: Observation) -> Status:
 
 
 def snapshot(history, observation: Observation) -> Status:
-    """Read once under the existing journal lock; no new authority or writes."""
+    """Read under the existing journal lock; no deployment or journal-record writes."""
     return project(history.read(), history.genesis, observation)
