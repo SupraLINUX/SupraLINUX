@@ -15,14 +15,17 @@ from typing import Protocol
 
 from deployment_admission import Prepared, begin, prepare
 from deployment_history import History
-from deployment_journal import InvalidJournal
-from deployment_status import Observation, snapshot
+from deployment_journal import InvalidJournal, digest
+from deployment_status import BootState, Observation, snapshot
 
 
 class Backend(Protocol):
     def observe(self) -> Observation: ...
     def stage(self, plan: Prepared) -> None: ...
     def publish(self, plan: Prepared) -> None: ...
+    # Backend must independently verify exact durable publication and its
+    # expected inventory; None denotes absence/ambiguity, not authorization
+    # to retry or abort. No cached receipt is sufficient.
     def published_identity(self, plan: Prepared) -> str | None: ...
 
 
@@ -85,3 +88,32 @@ class Transaction:
                 raise InvalidJournal("publication identity not verified")
             return self.history.append(p.previous, p.candidate, "published",
                                        expected_hash=head)
+
+    def reconcile_publication(self, *, expected_head: str) -> str:
+        """Record an already durable publication after an uncertain write.
+
+        Only the narrow same-known-good clean-boot case is supported.
+        Never publish again, abort, bless, or infer rollback. A backend must
+        re-read and sync actual publication evidence, not accept a caller
+        receipt. All other boot states require separate recovery policy.
+        """
+        with self._exclusive():
+            records = self.history.read()
+            if (len(records) < 3 or records[-1]["phase"] != "publish_intent"
+                    or digest(records[-1]) != expected_head):
+                raise InvalidJournal("expected current publication intent")
+            prepared, staged, intent = records[-3:]
+            if [r["phase"] for r in (prepared, staged, intent)] != [
+                    "prepared", "staged", "publish_intent"]:
+                raise InvalidJournal("invalid publication prefix")
+            p = Prepared(1, intent["previous"], intent["candidate"],
+                         prepared["previous_hash"])
+            observation = self.backend.observe()
+            if observation != Observation(p.previous, BootState.CLEAN):
+                raise InvalidJournal("reconciliation requires previous clean boot")
+            if self.backend.published_identity(p) != p.candidate:
+                raise InvalidJournal("durable publication not verified")
+            if self.backend.observe() != observation:
+                raise InvalidJournal("boot observation changed during reconciliation")
+            return self.history.append(p.previous, p.candidate, "published",
+                                       expected_hash=expected_head)
