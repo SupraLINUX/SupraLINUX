@@ -16,7 +16,7 @@ from typing import Protocol
 from deployment_admission import Prepared, begin, prepare
 from deployment_history import History
 from deployment_journal import InvalidJournal, digest
-from deployment_status import BootState, Observation, snapshot
+from deployment_status import BootState, Observation, project, snapshot
 
 
 class Backend(Protocol):
@@ -92,7 +92,7 @@ class Transaction:
     def reconcile_publication(self, *, expected_head: str) -> str:
         """Record an already durable publication after an uncertain write.
 
-        Only the narrow same-known-good clean-boot case is supported.
+        Only previous clean boot or actual counted candidate boot supported.
         Never publish again, abort, bless, or infer rollback. A backend must
         re-read and sync actual publication evidence, not accept a caller
         receipt. All other boot states require separate recovery policy.
@@ -109,8 +109,15 @@ class Transaction:
             p = Prepared(1, intent["previous"], intent["candidate"],
                          prepared["previous_hash"])
             observation = self.backend.observe()
-            if observation != Observation(p.previous, BootState.CLEAN):
-                raise InvalidJournal("reconciliation requires previous clean boot")
+            status = project(records, self.history.genesis, observation)
+            allowed = (
+                (observation == Observation(p.previous, BootState.CLEAN)
+                 and status.recommendation == "inspect_unpublished_stage")
+                or (observation == Observation(p.candidate, BootState.COUNTED)
+                    and status.recommendation == "record_observed_publication")
+            )
+            if not allowed:
+                raise InvalidJournal("unsupported boot state for publication reconciliation")
             if self.backend.published_identity(p) != p.candidate:
                 raise InvalidJournal("durable publication not verified")
             if self.backend.observe() != observation:

@@ -87,7 +87,7 @@ inventory=$(cut -d' ' -f1 /etc/supra-lab-inventory.sha256)
 [[ "$inventory" =~ ^[a-f0-9]{64}$ ]]
 # An inherited serial fd bypasses journald's kernel prefix; the interrupt
 # driver requires an exact whole line and must not match a substring.
-run_journal() { chroot "$rt" /usr/bin/python3 -B /lab/arch_journal_guest.py "$mode" "$1" "$role" "$inventory" 3>/dev/ttyS0; }
+run_journal() { chroot "$rt" /usr/bin/python3 -B /lab/arch_journal_guest.py "$mode" "$1" "$role" "$inventory" "${@:2}" 3>/dev/ttyS0; }
 export SYSTEMD_ESP_PATH="$rt/esp"
 bless=/usr/lib/systemd/systemd-bless-boot
 count=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
@@ -230,7 +230,13 @@ case "$role" in
             else
                 test "$count_path" = /loader/entries/supra-immutable-layer+1-1.conf
                 test "$("$bless" status)" = indeterminate
-                run_journal trial
+                if [[ "$mode" = after ]]; then
+                    selected=$(tail -c +5 /sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f | iconv -f UTF-16LE -t UTF-8 | tr -d '\000')
+                    test "$selected" = supra-immutable-layer.conf
+                    run_journal trial "$selected" "$count_path" "$("$bless" status)"
+                else
+                    run_journal trial
+                fi
                 "$bless" good
                 test "$("$bless" status)" = good
                 printf '%s\n' SUPRA_ARCH_JOURNAL_NATIVE_GOOD > /dev/ttyS0

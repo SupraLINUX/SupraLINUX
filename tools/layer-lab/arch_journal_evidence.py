@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy-lab"))
-from deployment_journal import validate
+from deployment_journal import validate, digest
 from entry_publication import identity
 from interrupt_vm import interrupt
 
@@ -62,6 +62,22 @@ def verify(mode,prefix,fixture,observed_mode=None):
                 raise ValueError("Wrong phases")
             if r["mode"]!=observed_mode or r["asset_sha256"]!=assets or r["physical_power_loss_verified"] or r["production_atomic_activation_verified"]:
                 raise ValueError("Invalid evidence")
+        reconciliation=[(i,json.loads(line.split("=",1)[1])) for i,line in enumerate(lines)
+                        if line.startswith("SUPRA_ARCH_TX_RECOVERY=")]
+        if observed_mode=="after" and phase=="trial":
+            if len(reconciliation)!=1 or len(reports)!=2:
+                raise ValueError("Missing counted transaction recovery")
+            index,actual=reconciliation[0]
+            records=reports[0]["journal"]
+            expected={"before":digest(records[2]),"after":digest(records[3]),"candidate":ids[1],
+                      "selected":"supra-immutable-layer.conf",
+                      "count_path":"/loader/entries/supra-immutable-layer+1-1.conf",
+                      "native":"indeterminate","known_good":ids[0],"phase":"published"}
+            first_report=next(i for i,line in enumerate(lines) if line.startswith("SUPRA_ARCH_JOURNAL_REPORT="))
+            if actual!=expected or not index<first_report<lines.index("SUPRA_ARCH_JOURNAL_NATIVE_GOOD"):
+                raise ValueError("Wrong publication recovery evidence or order")
+        elif reconciliation:
+            raise ValueError("Unexpected counted transaction recovery")
         return reports
     if mode=="bless-crash":
         if json.loads(path("bless-injection.json").read_text())!={"marker":"SUPRA_ARCH_JOURNAL_BLESS_INTERRUPT","signal":"SIGKILL","returncode":-9}:
@@ -106,6 +122,7 @@ def verify(mode,prefix,fixture,observed_mode=None):
         raise ValueError("Journal not persistent")
     report={"mode":mode,"actual_arch_guest_publication_verified":True,"uefi_native_confirmation_verified":True,
             "journal_records":5,"confirmed_clean_reboot_verified":True,"asset_sha256":assets,
+            "counted_transaction_reconciliation_verified":observed_mode=="after",
             "physical_power_loss_verified":False,"production_atomic_activation_verified":False}
     path("report.json").write_text(json.dumps(report,sort_keys=True)+"\n")
     print(json.dumps(report,sort_keys=True))

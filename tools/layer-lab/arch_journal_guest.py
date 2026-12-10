@@ -33,7 +33,8 @@ def observe(directory,previous,candidate,name):
     sync_published(directory,candidate,name)
 
 def main():
-    mode,step,role,inventory=sys.argv[1:]
+    mode,step,role,inventory,*native=sys.argv[1:]
+    check(bool(native)==(mode=='after' and step=='trial'), 'Unexpected native reconciliation arguments')
     check(mode in ("before","after","reject","bless-crash","rollback-crash","assess") and step in ("previous","trial","confirm","persist","exhausted","rollback","bless_barrier","recover_confirm"),"Invalid lab mode")
     previous=Path("/lab/previous.conf").read_bytes()
     candidate=Path("/lab/candidate.conf").read_bytes()
@@ -113,7 +114,36 @@ def main():
             # Real EFI LoaderBootCountPath and booted role were checked by
             # caller; firmware has already decremented the counted entry.
             check(recovery_action(records,"counted_candidate")=="record_observed_publication","Unexpected recovery action")
-            j.append(*ids,"published",expected_hash=digest(records[-1]))
+            if mode=="after":
+                from boot_observation import derive
+                from deployment_history import History
+                from deployment_transaction import Transaction
+                selected,count_path,status=native
+                history=History(path,ids[0])
+                before=history.state().head
+                class RecoveryBackend:
+                    def observe(self):
+                        return derive(booted=ids[1],selected=selected,count_path=count_path,
+                                      native=status,entries={p.name:read_regular(p) for p in directory.iterdir()},
+                                      latest_candidate=ids[1])
+                    def published_identity(self,plan):
+                        check((plan.previous,plan.candidate)==ids,"Wrong recovery identity")
+                        observe(directory,previous,candidate,TRIAL)
+                        return identity(read_regular(directory/TRIAL))
+                    def stage(self,plan):
+                        raise RuntimeError("Recovery must not stage")
+                    def publish(self,plan):
+                        raise RuntimeError("Recovery must not publish")
+                tx=Transaction(history,RecoveryBackend())
+                after=tx.reconcile_publication(expected_head=before)
+                check(history.state().head==after and history.state().known_good==ids[0] and
+                      tx.status().recommendation=="await_health","Reconciliation incorrectly confirmed")
+                emit("SUPRA_ARCH_TX_RECOVERY="+json.dumps({
+                     "before":before,"after":after,"candidate":ids[1],
+                     "selected":selected,"count_path":count_path,"native":status,
+                     "known_good":ids[0],"phase":"published"},sort_keys=True))
+            else:
+                j.append(*ids,"published",expected_hash=digest(records[-1]))
         else:
             check(phase=="published" and recovery_action(records,"counted_candidate")=="await_health","Expected published intent")
     elif step=="exhausted":

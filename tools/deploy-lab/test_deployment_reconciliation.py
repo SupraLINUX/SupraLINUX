@@ -137,7 +137,7 @@ class RecoveryTests(unittest.TestCase):
             candidate.write_bytes(PAYLOAD)
             with self.assertRaises(InvalidJournal):
                 tx.reconcile_publication(expected_head=ZERO)
-            backend.observation = Observation(B, BootState.COUNTED)
+            backend.observation = Observation(B, BootState.EXHAUSTED)
             with self.assertRaises(InvalidJournal):
                 tx.reconcile_publication(expected_head=head)
             backend.observation = Observation(A, BootState.CLEAN)
@@ -145,4 +145,32 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaises(InvalidJournal):
                 tx.reconcile_publication(expected_head=head)
             self.assertEqual(len(h.read()), 3)
+            self.assertEqual(backend.publish_calls, 0)
+
+    def test_counted_candidate_reconciliation_never_confirms_or_republishes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            journal, assets = root/"journal", root/"assets"
+            journal.mkdir()
+            assets.mkdir()
+            h = History(journal, A)
+            backend = DiskFixture(assets)
+            tx = Transaction(h, backend)
+            head = ZERO
+            for phase in ("prepared", "staged", "publish_intent"):
+                head = h.append(A, B, phase, expected_hash=head)
+            backend.observation = Observation(B, BootState.COUNTED)
+            with self.assertRaises(InvalidJournal):
+                tx.reconcile_publication(expected_head=head)
+            (assets/"candidate").write_bytes(PAYLOAD)
+            for obs in (Observation(A, BootState.COUNTED), Observation(B, BootState.CLEAN),
+                        Observation(B, BootState.CONFIRMED)):
+                backend.observation = obs
+                with self.assertRaises(InvalidJournal):
+                    tx.reconcile_publication(expected_head=head)
+            backend.observation = Observation(B, BootState.COUNTED)
+            self.assertEqual(tx.reconcile_publication(expected_head=head), h.state().head)
+            self.assertEqual(h.state().phase, "published")
+            self.assertEqual(h.state().known_good, A)
+            self.assertEqual(tx.status().recommendation, "await_health")
             self.assertEqual(backend.publish_calls, 0)
