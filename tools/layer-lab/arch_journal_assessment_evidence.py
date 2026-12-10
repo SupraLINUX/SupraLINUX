@@ -1,6 +1,7 @@
 """Independent observation of healthy and invalid inputs to one decision path."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 from arch_generation_evidence import expected_config_hashes
@@ -14,11 +15,28 @@ def canonical(value):
     return (json.dumps(value,sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
 
 
+# Serial console may interleave a terminal erase-to-end-of-line sequence
+# immediately before a protocol marker. Normalize only this observed CSI
+# prefix, not arbitrary text, embedded escapes or malformed payloads.
+_ERASE_PREFIX = re.compile(r"^(?:\x1b\[K)+(?=SUPRA_)")
+
+def console_lines(raw):
+    return [_ERASE_PREFIX.sub("", line) for line in raw.splitlines()]
+
+
+def native_observer(lines):
+    values = [line.removeprefix("SUPRA_ARCH_AUTO_ASSESS=")
+              for line in lines if line.startswith("SUPRA_ARCH_AUTO_ASSESS=")]
+    if len(values) != 1:
+        raise ValueError(f"expected exactly one automatic observer, got {len(values)}")
+    return values[0]
+
+
 def verify(expected,prefix,fixture,automatic=False):
     def path(s):
         return Path(str(prefix)+"-"+s)
     def logs(p):
-        return path(p+"-console.log").read_text(errors="replace").splitlines()
+        return console_lines(path(p+"-console.log").read_text(errors="replace"))
     def reports(lines):
         return [(i,json.loads(l.split("=",1)[1])) for i,l in enumerate(lines) if l.startswith("SUPRA_ARCH_JOURNAL_GENERATION=")]
     ids=[sha((fixture/f"{name}.conf").read_bytes()) for name in ("previous","candidate")]
@@ -68,7 +86,7 @@ def verify(expected,prefix,fixture,automatic=False):
             if not lines.index("SUPRA_ARCH_ASSESSMENT_ACCEPTED")<lines.index(starts[0])<lines.index("SUPRA_ARCH_JOURNAL_NATIVE_GOOD"):
                 raise ValueError("wrong native execution chronology")
         elif automatic and role=="layer":
-            [value]=native
+            value=native_observer(lines)
             step,state,rc,start,status=value.split(":")
             wanted=("trial","active","0","good") if healthy and phase=="trial" else (
                 (("recover_confirm" if interrupted else "persist"),"active","0","clean") if healthy else
