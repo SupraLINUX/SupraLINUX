@@ -8,6 +8,7 @@ import tempfile
 
 from deployment_history import History
 from deployment_admission import prepare, begin
+from boot_observation import derive
 from deployment_status import BootState, Observation, snapshot
 from entry_publication import identity, read_regular, sync_directory
 from fat_barrier import sync_published
@@ -44,12 +45,19 @@ def main():
         check(set(p.name for p in entries.iterdir())==set(names),"Unexpected ESP inventory")
         for name,index in names.items():
             check(read_regular(entries/name)==data[index],"BLS bytes changed")
+    def actual_observation():
+        records=h.read()
+        latest=records[-1]["candidate"] if records else None
+        return derive(booted=ids[ROLES.index(role)],selected=selected,count_path=count,
+                      native=status,entries={p.name:read_regular(p) for p in entries.iterdir()},
+                      latest_candidate=latest,health_validated=(action=="confirm"))
     def report_status(label, assessment, recommendation, idle=False, exhausted=None):
         # Only called after the corresponding role, EFI count, native status
         # and exact on-disk BLS inventory have been checked. The shell already
         # verified immutable root, inventory and failed units. This is the
         # history fixture's health policy, not production service health.
-        obs=Observation(ids[ROLES.index(role)],assessment,exhausted)
+        obs=actual_observation()
+        check(obs==Observation(ids[ROLES.index(role)],assessment,exhausted),"Derived observation differs")
         projected=snapshot(h,obs)
         check(projected.recommendation==recommendation and projected.idle_consistent==idle,
               "Unexpected deployment status "+label)
@@ -60,7 +68,7 @@ def main():
         return projected.journal_head
     def publish(previous,candidate,name,head):
         check(not (entries/name).exists(),"Candidate already exists")
-        obs=Observation(ids[ROLES.index(role)],BootState.CLEAN)
+        obs=actual_observation()
         plan=prepare(h,obs,ids[candidate],expected_head=head)
         check(plan.previous==ids[previous],"Wrong admitted base")
         current=begin(h,obs,plan)

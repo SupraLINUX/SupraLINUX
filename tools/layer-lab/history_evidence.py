@@ -85,7 +85,7 @@ def verify(prefix,lab):
             "known_good":ids[1],"physical_power_loss_verified":False,"production_health_verified":False,
             "observations":observations,"deployment_status_verified":True,
             "status_observation_count":len(status_observations),"status_observations":status_observations,
-            "production_observation_adapter_verified":False}
+            "lab_bls_observation_adapter_verified":True,"production_observation_adapter_verified":False}
     Path(prefix+"-report.json").write_text(json.dumps(result,sort_keys=True)+"\n")
     print(json.dumps(result,sort_keys=True))
 
