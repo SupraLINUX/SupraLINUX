@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 from deployment_history import History
-from deployment_admission import prepare, begin
+from deployment_transaction import Transaction
 from boot_observation import derive
 from deployment_status import BootState, Observation, snapshot
 from entry_publication import identity, read_regular, sync_directory
@@ -67,19 +67,54 @@ def main():
                   "projection":asdict(projected)},sort_keys=True),file=serial,flush=True)
         return projected.journal_head
     def publish(previous,candidate,name,head):
-        check(not (entries/name).exists(),"Candidate already exists")
-        obs=actual_observation()
-        plan=prepare(h,obs,ids[candidate],expected_head=head)
-        check(plan.previous==ids[previous],"Wrong admitted base")
-        current=begin(h,obs,plan)
-        for phase in ("staged","publish_intent"):
-            current=h.append(ids[previous],ids[candidate],phase,expected_hash=current)
-        fd,tmp=tempfile.mkstemp(prefix=".pending-",dir=entries)
-        with os.fdopen(fd,"wb") as f:
-            f.write(data[candidate]);f.flush();os.fsync(f.fileno())
-        os.rename(tmp,entries/name)
-        sync_published(entries,data[candidate],name)
-        h.append(ids[previous],ids[candidate],"published",expected_hash=current)
+        before={NAMES[i]:i for i in range(previous+1)}
+        after=dict(before)
+        after[name]=candidate
+        def marker(event):
+            with os.fdopen(3,"w",closefd=False) as serial:
+                print("SUPRA_HISTORY_TRANSACTION="+json.dumps({
+                    "event":event,"previous":ids[previous],"candidate":ids[candidate],
+                    "head":h.state().head},sort_keys=True),file=serial,flush=True)
+        class Backend:
+            def observe(self):
+                # Recheck exact ESP inventory and payloads on every sample.
+                # EFI/root/native values were checked by the enclosing guest
+                # shell in this same quiescent boot, not authenticated IPC.
+                observe(before)
+                return actual_observation()
+            def stage(self,plan):
+                check((plan.previous,plan.candidate)==(ids[previous],ids[candidate]),
+                      "Wrong transaction identities")
+                # Root snapshots and boot assets were prepared and checked
+                # before this fixture runs. This stage verifies candidate
+                # bytes, not a new package install or general root builder.
+                check(Path("/lab/"+ROLES[candidate]+".conf").read_bytes()==data[candidate],
+                      "Prepared candidate bytes changed")
+                observe(before)
+                marker("stage_verified")
+            def publish(self,plan):
+                observe(before)
+                check(not (entries/name).exists(),"Candidate already exists")
+                fd,tmp=tempfile.mkstemp(prefix=".pending-",dir=entries)
+                try:
+                    with os.fdopen(fd,"wb") as f:
+                        f.write(data[candidate]);f.flush();os.fsync(f.fileno())
+                    os.rename(tmp,entries/name)
+                    sync_published(entries,data[candidate],name)
+                finally:
+                    if os.path.exists(tmp): os.unlink(tmp)
+                marker("entry_synced")
+            def published_identity(self,plan):
+                observe(after)
+                result=identity(read_regular(entries/name))
+                marker("publication_verified")
+                return result
+        tx=Transaction(h,Backend())
+        planned=tx.plan(ids[candidate],expected_head=head)
+        check(planned.admission.previous==ids[previous],"Wrong admitted base")
+        published=tx.execute(planned)
+        check(h.state().head==published and h.state().phase=="published","Publication not recorded")
+        marker("journal_published")
     state=h.state()
     a,b,c=NAMES
     if action=="confirm":

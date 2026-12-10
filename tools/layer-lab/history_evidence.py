@@ -45,6 +45,7 @@ def verify(prefix,lab):
     }
     observations=[]
     status_observations=[]
+    transaction_observations=[]
     for phase,steps,names in expected:
         lines=Path(prefix+"-"+phase+"-console.log").read_text(errors="replace").splitlines()
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_HISTORY_REPORT=")]
@@ -74,6 +75,22 @@ def verify(prefix,lab):
             if not status_lines[0]<native<status_lines[1]<status_lines[2]:
                 raise ValueError("Confirmation projection before native good")
         status_observations.extend(statuses)
+        tx_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_TRANSACTION=")]
+        tx_records=[json.loads(lines[i].split("=",1)[1]) for i in tx_lines]
+        if phase in ("publish-b","publish-c"):
+            offset=0 if phase=="publish-b" else 5
+            prev,candidate=(0,1) if offset==0 else (1,2)
+            expected_tx=[{"event":event,"previous":ids[prev],"candidate":ids[candidate],
+                          "head":sha(canonical(chain[offset+n-1]))}
+                         for event,n in (("stage_verified",1),("entry_synced",3),
+                                         ("publication_verified",3),("journal_published",4))]
+            status_line=next(i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_STATUS="))
+            report_line=next(i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_REPORT="))
+            if tx_records!=expected_tx or not status_line<tx_lines[0]<tx_lines[1]<tx_lines[2]<tx_lines[3]<report_line:
+                raise ValueError("Wrong transaction boundary evidence "+phase)
+            transaction_observations.extend(tx_records)
+        elif tx_records:
+            raise ValueError("Unexpected transaction publication evidence "+phase)
         if lines.count("SUPRA_HISTORY_NATIVE_GOOD")!=(1 if phase=="trial-b" else 0):
             raise ValueError("Unexpected native good")
         entries=Path(prefix+"-"+phase+"-entries.txt").read_text().splitlines()
@@ -85,7 +102,9 @@ def verify(prefix,lab):
             "known_good":ids[1],"physical_power_loss_verified":False,"production_health_verified":False,
             "observations":observations,"deployment_status_verified":True,
             "status_observation_count":len(status_observations),"status_observations":status_observations,
-            "lab_bls_observation_adapter_verified":True,"production_observation_adapter_verified":False}
+            "lab_bls_observation_adapter_verified":True,"production_observation_adapter_verified":False,
+            "cooperative_transaction_backend_verified":True,"transaction_observations":transaction_observations,
+            "transaction_publication_count":2}
     Path(prefix+"-report.json").write_text(json.dumps(result,sort_keys=True)+"\n")
     print(json.dumps(result,sort_keys=True))
 

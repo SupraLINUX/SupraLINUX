@@ -7,7 +7,7 @@ source="$work/layer/immutable"
 lab="$source/history"
 mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" runtime-only
-install -m 0644 tools/deploy-lab/{deployment_history,deployment_status,deployment_admission,boot_observation}.py "$lab/stage/lab/"
+install -m 0644 tools/deploy-lab/{deployment_history,deployment_status,deployment_admission,boot_observation,deployment_transaction}.py "$lab/stage/lab/"
 install -m 0644 tools/layer-lab/{history_guest.sh,history_guest.py} "$lab/stage/lab/"
 cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$lab/disk.raw"
 cp --reflink=auto --sparse=always "$source/uefi-state.raw" "$lab/state.raw"
