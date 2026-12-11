@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
 
 
 def sha(raw):
@@ -16,6 +18,37 @@ def canonical(obj):
 def verify(prefix,lab):
     ids=[sha((lab/(role+".conf")).read_bytes()) for role in ("staged","layer","layer-next")]
     inv=json.loads((lab/"inventories.json").read_text())
+    signed=[]
+    trust_dir=Path(prefix+"-signatures")
+    fingerprint=(trust_dir/"fingerprint").read_text().strip()
+    if len(fingerprint)!=40: raise ValueError("invalid host signing fingerprint")
+    def asset(path):
+        with path.open("rb") as stream:
+            return {"sha256":hashlib.file_digest(stream,"sha256").hexdigest(),"size":path.stat().st_size}
+    boot_assets={"vmlinuz-linux-lts":asset(lab/"kernel"),"initramfs-linux-lts.img":asset(lab/"initrd")}
+    roles=("staged","layer","layer-next")
+    inventory_files=("rootfs-layer-base-before.txt","rootfs-layer-layer-installed.txt","rootfs-layer-layer-installed.txt")
+    # Verify public evidence independently of CandidateTrust and check it
+    # against the actual host sources that were compared to the ESP.
+    with tempfile.TemporaryDirectory(prefix="supra-history-oracle-") as home:
+        for index,role in enumerate(roles):
+            directory=trust_dir/role
+            manifest_path=directory/"manifest.json"
+            raw=manifest_path.read_bytes()
+            expected_manifest={"schema":1,"channel":"lab","candidate":ids[index],"assets":{
+                "candidate.conf":asset(lab/(role+".conf")),"vmlinuz":boot_assets["vmlinuz-linux-lts"],
+                "initrd.img":boot_assets["initramfs-linux-lts.img"],
+                "inventory.txt":asset(Path(prefix).parent/inventory_files[index])}}
+            if raw!=canonical(expected_manifest) or expected_manifest["assets"]["inventory.txt"]["sha256"]!=inv[role]:
+                raise ValueError("signed host source mismatch")
+            proc=subprocess.run(["/usr/bin/gpgv","--homedir",home,"--keyring",str(trust_dir/"trusted.gpg"),
+                    "--status-fd","1",str(directory/"manifest.sig"),str(manifest_path)],
+                    stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=10)
+            valid=[line.split()[2] for line in proc.stdout.decode("ascii").splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
+            if valid!=[fingerprint]: raise ValueError("host signature signer mismatch")
+    def receipt(event,index,entry):
+        return {"event":event,"candidate":ids[index],"entry":entry,
+                "inventory_sha256":inv[roles[index]],"boot_assets":boot_assets}
     expected=[
         ("publish-b",[("publish_b","staged","clean",4,0)],["supra-history-a.conf","supra-history-b+2.conf"]),
         ("trial-b",[("trial_b","layer","indeterminate",4,0),("confirm_b","layer","good",5,1)],["supra-history-a.conf","supra-history-b.conf"]),
@@ -124,8 +157,30 @@ def verify(prefix,lab):
         entries=Path(prefix+"-"+phase+"-entries.txt").read_text().splitlines()
         if sorted(x.rsplit("/",1)[-1] for x in entries if x.strip())!=sorted(names):
             raise ValueError("Wrong ESP entries "+phase)
+        # Independent expected signed destination identities for each boot
+        # and each actual publication. Counted renames preserve bytes.
+        signed_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_SIGNED=")]
+        received=[json.loads(lines[i].split("=",1)[1]) for i in signed_lines]
+        expected_signed={
+            "publish-b":[receipt("boot",0,"supra-history-a.conf"),receipt("published",1,"supra-history-b+2.conf")],
+            "trial-b":[receipt("boot",1,"supra-history-b+1-1.conf"),receipt("boot",1,"supra-history-b.conf")],
+            "publish-c":[receipt("boot",1,"supra-history-b.conf"),receipt("published",2,"supra-history-c+2.conf")],
+            "trial-c":[receipt("boot",2,"supra-history-c+1-1.conf")],
+            "exhausted-c":[receipt("boot",2,"supra-history-c+0-2.conf")],
+            "rollback-c":[receipt("boot",1,"supra-history-b.conf")],
+            "persist-b":[receipt("boot",1,"supra-history-b.conf")],
+        }[phase]
+        if received!=expected_signed: raise ValueError("wrong signed destination receipt "+phase)
+        if signed_lines[0]>=sample_lines[0]: raise ValueError("boot verified after observation")
+        if phase in ("publish-b","publish-c") and not tx_lines[1]<signed_lines[1]<tx_lines[2]:
+            raise ValueError("destination not verified before journal publication")
+        if phase=="trial-b" and not signed_lines[0]<native<signed_lines[1]<status_lines[1]:
+            raise ValueError("signed counted boot or stable rename order")
+        signed.extend(received)
         observations.extend(reports)
-    result={"schema":1,"three_distinct_bls_identities":len(set(ids))==3,
+    result={"schema":2,"signed_esp_destination_verified":True,"signed_release_receipts":signed,
+            "signed_release_receipt_count":len(signed),"production_root_attestation_verified":False,
+            "signer_fingerprint":fingerprint,"three_distinct_bls_identities":len(set(ids))==3,
             "native_consecutive_rollback_verified":True,"history_records":10,"boots":7,
             "known_good":ids[1],"physical_power_loss_verified":False,"production_health_verified":False,
             "observations":observations,"deployment_status_verified":True,

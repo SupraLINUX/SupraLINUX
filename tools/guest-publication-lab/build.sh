@@ -32,6 +32,14 @@ while IFS= read -r -d '' module; do copy_deps "$module"; done < <(find "$stdlib/
 # laboratory transport to the actual Arch guest. No Ubuntu modules there.
 install -m 0644 tools/deploy-lab/{deployment_journal,entry_publication}.py "$stage/lab/"
 install -m 0644 tools/guest-publication-lab/fat_barrier.py "$stage/lab/"
+if [[ "${2:-}" = signed-history ]]; then
+    path=$(command -v gpgv)
+    copy_file "$path"
+    copy_deps "$path"
+    test -x "$stage/usr/bin/gpgv"
+    touch "$stage/dev/null"
+    exit 0
+fi
 if [[ "${2:-}" = runtime-only ]]; then
     test -x "$stage/usr/bin/python3"
     exit 0

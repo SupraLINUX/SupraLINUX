@@ -8,6 +8,7 @@ import tempfile
 
 from deployment_history import History
 from deployment_transaction import Transaction
+from release_identity import Anchor,CandidateTrust
 from boot_observation import derive
 from native_identity import NativeIdentity, capture
 from deployment_status import BootState, Observation, snapshot
@@ -36,6 +37,18 @@ def main():
     check(inventory==expected[role],"Wrong package inventory")
     selected_id=NAMES[ROLES.index(role)]
     check(selected==selected_id,"Wrong EFI selected entry")
+    anchor=Anchor(Path("/lab/anchor/trusted.gpg").read_bytes(),
+                  Path("/lab/anchor/fingerprint").read_text().strip())
+    trust=[CandidateTrust(Path("/lab/releases")/r,anchor) for r in ROLES]
+    def verify_release(index,entry=None):
+        return trust[index].verify_esp(ids[index],"/esp",expected[ROLES[index]],entry_name=entry)
+    def signed_marker(event,receipt):
+        with os.fdopen(3,"w",closefd=False) as serial:
+            print("SUPRA_HISTORY_SIGNED="+json.dumps({"event":event,**receipt},sort_keys=True),file=serial,flush=True)
+    # Verify current destination before any journal append or native bless.
+    # After bless, the counted name has been renamed to its stable name.
+    boot_entry=selected_id if count=="none" or action=="confirm" else Path(count).name
+    signed_marker("boot",verify_release(ROLES.index(role),boot_entry))
     path=Path("/state/supra-history")
     if not path.exists():
         check(role=="staged","History absent on candidate")
@@ -116,9 +129,15 @@ def main():
             def published_identity(self,plan):
                 observe(after)
                 result=identity(read_regular(entries/name))
+                signed_marker("published",verify_release(candidate,name))
                 marker("publication_verified")
                 return result
-        tx=Transaction(h,Backend())
+        def authorize(candidate_id):
+            check(candidate_id==ids[candidate],"wrong signed candidate")
+            # Before publication require signed source and the actual ESP
+            # boot assets. Once published also re-read the durable entry.
+            verify_release(candidate,name if (entries/name).exists() else None)
+        tx=Transaction(h,Backend(),authorize=authorize)
         planned=tx.plan(ids[candidate],expected_head=head)
         check(planned.admission.previous==ids[previous],"Wrong admitted base")
         published=tx.execute(planned)

@@ -129,3 +129,32 @@ class SignedCandidateTests(unittest.TestCase):
         self.assertEqual(self.h.state().head,result)
         self.assertEqual(self.h.state().phase,"published")
         self.assertEqual(self.backend.publish_calls,0)
+
+    def test_signed_destination_boot_assets_and_counted_entry(self):
+        esp=self.bundle.parent/"esp"
+        entries=esp/"loader"/"entries"
+        entries.mkdir(parents=True)
+        for name,source in (("vmlinuz-linux-lts","vmlinuz"),("initramfs-linux-lts.img","initrd.img")):
+            (esp/name).write_bytes((self.bundle/source).read_bytes())
+        inv=self.manifest["assets"]["inventory.txt"]["sha256"]
+        first=self.trust.verify_esp(B,esp,inv)
+        self.assertIsNone(first["entry"])
+        counted="supra-history-b+1-1.conf"
+        target=entries/counted
+        with self.assertRaises(InvalidJournal): self.trust.verify_esp(B,esp,inv,entry_name=counted)
+        target.write_bytes(PAYLOAD)
+        receipt=self.trust.verify_esp(B,esp,inv,entry_name=counted)
+        self.assertEqual(receipt["candidate"],B)
+        self.assertEqual(receipt["entry"],counted)
+        target.rename(entries/"supra-history-b.conf")
+        self.assertEqual(self.trust.verify_esp(B,esp,inv,entry_name="supra-history-b.conf")["candidate"],B)
+        for bad in ("../supra-history-b.conf","foreign.conf"):
+            with self.assertRaises(InvalidJournal): self.trust.verify_esp(B,esp,inv,entry_name=bad)
+        with self.assertRaises(InvalidJournal): self.trust.verify_esp(B,esp,"0"*64)
+        (entries/"supra-history-b.conf").write_bytes(b"changed BLS")
+        with self.assertRaises(InvalidJournal): self.trust.verify_esp(B,esp,inv,entry_name="supra-history-b.conf")
+        (esp/"vmlinuz-linux-lts").write_bytes(b"changed destination kernel")
+        with self.assertRaises(InvalidJournal): self.trust.verify_esp(B,esp,inv)
+        (esp/"vmlinuz-linux-lts").unlink()
+        (esp/"vmlinuz-linux-lts").symlink_to(self.bundle/"vmlinuz")
+        with self.assertRaises(InvalidJournal): self.trust.verify_esp(B,esp,inv)

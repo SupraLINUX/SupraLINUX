@@ -33,7 +33,17 @@ done
 if findmnt -rn -S /dev/vda1; then exit 1; fi
 mount -t btrfs -o subvolid=5,rw,nosuid,nodev,noexec /dev/vdb "$rt/state"
 mount -t vfat -o rw,nosuid,nodev,noexec /dev/vda1 "$rt/esp"
-trap 'umount "$rt/esp"; umount "$rt/state"' EXIT
+cleanup() {
+    if mountpoint -q "$rt/dev/null"; then umount "$rt/dev/null"; fi
+    if mountpoint -q "$rt/tmp"; then umount "$rt/tmp"; fi
+    umount "$rt/esp"
+    umount "$rt/state"
+}
+trap cleanup EXIT
+# gpgv's private temporary working directory is not on the read-only
+# runtime or persistent state. Expose only the null device it needs.
+mount -t tmpfs -o rw,nosuid,nodev,noexec,mode=1777 tmpfs "$rt/tmp"
+mount --bind /dev/null "$rt/dev/null"
 test "$(findmnt -n --nofsroot -o SOURCE --mountpoint "$rt/state")" = /dev/vdb
 test "$(findmnt -n -o SOURCE --mountpoint "$rt/esp")" = /dev/vda1
 cmp "$rt/esp/vmlinuz-linux-lts" /boot/vmlinuz-linux-lts

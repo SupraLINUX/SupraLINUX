@@ -6,8 +6,8 @@ out=$(realpath "$2")
 source="$work/layer/immutable"
 lab="$source/history"
 mkdir "$lab"
-bash tools/guest-publication-lab/build.sh "$lab" runtime-only
-install -m 0644 tools/deploy-lab/{deployment_history,deployment_status,deployment_admission,boot_observation,deployment_transaction,native_identity}.py "$lab/stage/lab/"
+bash tools/guest-publication-lab/build.sh "$lab" signed-history
+install -m 0644 tools/deploy-lab/{deployment_history,deployment_status,deployment_admission,boot_observation,deployment_transaction,native_identity,release_identity}.py "$lab/stage/lab/"
 install -m 0644 tools/layer-lab/{history_guest.sh,history_guest.py} "$lab/stage/lab/"
 cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$lab/disk.raw"
 cp --reflink=auto --sparse=always "$source/uefi-state.raw" "$lab/state.raw"
@@ -33,6 +33,11 @@ data={k:hashlib.sha256((out/v).read_bytes()).hexdigest() for k,v in names.items(
 (lab/"inventories.json").write_text(json.dumps(data,sort_keys=True)+"\n")
 PY
 cp "$lab/inventories.json" "$lab/stage/lab/"
+# Sign exact bytes from this isolated ESP and the frozen package inventories.
+# No private signing material is placed in the guest or evidence.
+mcopy -i "$lab/esp.fat" ::/vmlinuz-linux-lts "$lab/kernel"
+mcopy -i "$lab/esp.fat" ::/initramfs-linux-lts.img "$lab/initrd"
+python3 tools/layer-lab/prepare_history_releases.py "$out" "$lab"
 mdel -i "$lab/esp.fat" ::/loader/entries/supra-immutable-staged.conf
 mcopy -i "$lab/esp.fat" "$lab/staged.conf" ::/loader/entries/supra-history-a.conf
 printf 'default supra-history-*\ntimeout 0\neditor no\nauto-entries no\nauto-firmware no\n' > "$lab/loader.conf"
@@ -57,6 +62,8 @@ for phase in publish-b trial-b publish-c trial-c exhausted-c rollback-c persist-
     img="$lab/disk.raw@@1048576"
     mdir -b -i "$img" ::/loader/entries/ | tee "$prefix-$phase-entries.txt"
     mtype -i "$img" ::/loader/loader.conf | cmp - "$lab/loader.conf"
+    mtype -i "$img" ::/vmlinuz-linux-lts | cmp - "$lab/kernel"
+    mtype -i "$img" ::/initramfs-linux-lts.img | cmp - "$lab/initrd"
     mtype -i "$img" ::/loader/entries/supra-history-a.conf | cmp - "$lab/staged.conf"
     case "$phase" in publish-b) b=supra-history-b+2.conf;; *) b=supra-history-b.conf;; esac
     mtype -i "$img" "::/loader/entries/$b" | cmp - "$lab/layer.conf"

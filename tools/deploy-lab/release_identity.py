@@ -129,8 +129,47 @@ class CandidateTrust:
                 if (_stable_read(fd,"manifest.json",MAX_META,retain=True)!=raw or
                         _stable_read(fd,"manifest.sig",MAX_META,retain=True)!=sig):
                     raise InvalidJournal("release envelope changed")
+                return expected
             finally:
                 os.close(fd)
         except (OSError,ValueError,UnicodeError,subprocess.SubprocessError) as exc:
             if isinstance(exc,InvalidJournal): raise
             raise InvalidJournal("release bundle verification failed") from exc
+
+    def verify_esp(self,candidate,esp,inventory_sha256,*,entry_name=None):
+        """Lab-only check of actual destination, not just the signed source.
+        
+        With no entry_name, verify the pre-publication boot assets and
+        intended inventory. With an entry_name, independently read the
+        durable BLS entry. Counted names do not change the BLS digest.
+        Caller controls the private mount and exact fixture entry name.
+        """
+        expected=self(candidate)
+        if inventory_sha256!=expected["inventory.txt"]["sha256"]:
+            raise InvalidJournal("signed package inventory differs")
+        if entry_name is not None and (not isinstance(entry_name,str) or
+                not re.fullmatch(r"supra-history-[abc](?:\+[0-9]+(?:-[0-9]+)?)?\.conf",entry_name)):
+            raise InvalidJournal("invalid lab BLS destination name")
+        flags=os.O_RDONLY|os.O_DIRECTORY|os.O_CLOEXEC|os.O_NOFOLLOW
+        try:
+            fd=os.open(esp,flags)
+            try:
+                actual={}
+                for name,source in (("vmlinuz-linux-lts","vmlinuz"),("initramfs-linux-lts.img","initrd.img")):
+                    actual[name]=_stable_read(fd,name,MAX_FILE,retain=False)
+                    if actual[name]!=expected[source]:
+                        raise InvalidJournal("signed ESP boot asset differs")
+                if entry_name is not None:
+                    loader=os.open("loader",flags,dir_fd=fd)
+                    try:
+                        entries=os.open("entries",flags,dir_fd=loader)
+                        try:
+                            if _stable_read(entries,entry_name,MAX_FILE,retain=False)!=expected["candidate.conf"]:
+                                raise InvalidJournal("signed destination BLS differs")
+                        finally: os.close(entries)
+                    finally: os.close(loader)
+                return {"candidate":candidate,"entry":entry_name,
+                        "inventory_sha256":inventory_sha256,"boot_assets":actual}
+            finally: os.close(fd)
+        except OSError as exc:
+            raise InvalidJournal("ESP destination verification failed") from exc

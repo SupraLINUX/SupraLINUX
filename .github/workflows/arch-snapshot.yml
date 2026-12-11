@@ -123,7 +123,7 @@ jobs:
           cp layer-input/verification-keyring.txt evidence/rootfs-layer-keyring.txt
       - name: Install isolated VM tooling
         run: |
-          bash tools/ci/install-ubuntu-vm-tools.sh qemu-system-x86 qemu-utils linux-image-virtual initramfs-tools e2fsprogs ovmf gdisk dosfstools mtools btrfs-progs
+          bash tools/ci/install-ubuntu-vm-tools.sh qemu-system-x86 qemu-utils linux-image-virtual initramfs-tools e2fsprogs ovmf gdisk dosfstools mtools btrfs-progs gnupg gpgv
           command -v qemu-img
           qemu-img --version
           test -c /dev/kvm
