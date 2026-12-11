@@ -46,6 +46,7 @@ def verify(prefix,lab):
     observations=[]
     status_observations=[]
     transaction_observations=[]
+    efi_samples=[]
     for phase,steps,names in expected:
         lines=Path(prefix+"-"+phase+"-console.log").read_text(errors="replace").splitlines()
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_HISTORY_REPORT=")]
@@ -75,6 +76,33 @@ def verify(prefix,lab):
             if not status_lines[0]<native<status_lines[1]<status_lines[2]:
                 raise ValueError("Confirmation projection before native good")
         status_observations.extend(statuses)
+        # For every status projection and every transaction plan/check,
+        # expect the independently sampled EFI identity and exact head.
+        sample_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_EFI_SAMPLE=")]
+        samples=[json.loads(lines[i].split("=",1)[1]) for i in sample_lines]
+        expected_samples=[]
+        for projection in wanted:
+            boot=projection["projection"]["booted"]
+            selection="supra-history-"+("a" if boot==ids[0] else "b" if boot==ids[1] else "c")+".conf"
+            assessment=projection["assessment"]
+            count={"counted":"/loader/entries/supra-history-"+("b" if boot==ids[1] else "c")+"+1-1.conf",
+                   "confirmed":"/loader/entries/supra-history-b+1-1.conf",
+                   "exhausted":"/loader/entries/supra-history-c+0-2.conf"}.get(assessment,"none")
+            expected_samples.append({"selected":selection,"count":count,"assessment":assessment,
+                                     "head":projection["projection"]["journal_head"]})
+        if phase in ("publish-b","publish-c"):
+            offset=0 if phase=="publish-b" else 5
+            # plan + execute admission + check after begin, after stage,
+            # after staged append, after intent append.
+            for n in (offset,offset,offset+1,offset+1,offset+2,offset+3):
+                expected_samples.append(dict(expected_samples[0],
+                    head=sha(canonical(chain[n-1])) if n else "0"*64))
+        if samples!=expected_samples:
+            raise ValueError("Wrong live EFI observation sequence "+phase)
+        for index in [i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_STATUS=")]:
+            if not any(i<index for i in sample_lines):
+                raise ValueError("Status without preceding EFI sample")
+        efi_samples.extend(samples)
         tx_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_TRANSACTION=")]
         tx_records=[json.loads(lines[i].split("=",1)[1]) for i in tx_lines]
         if phase in ("publish-b","publish-c"):
@@ -104,7 +132,9 @@ def verify(prefix,lab):
             "status_observation_count":len(status_observations),"status_observations":status_observations,
             "lab_bls_observation_adapter_verified":True,"production_observation_adapter_verified":False,
             "cooperative_transaction_backend_verified":True,"transaction_observations":transaction_observations,
-            "transaction_publication_count":2}
+            "transaction_publication_count":2,
+            "fresh_efi_identity_samples_verified":True,"efi_samples":efi_samples,
+            "efi_sample_count":len(efi_samples)}
     Path(prefix+"-report.json").write_text(json.dumps(result,sort_keys=True)+"\n")
     print(json.dumps(result,sort_keys=True))
 

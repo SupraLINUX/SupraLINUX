@@ -9,6 +9,7 @@ import tempfile
 from deployment_history import History
 from deployment_transaction import Transaction
 from boot_observation import derive
+from native_identity import NativeIdentity, capture
 from deployment_status import BootState, Observation, snapshot
 from entry_publication import identity, read_regular, sync_directory
 from fat_barrier import sync_published
@@ -48,9 +49,17 @@ def main():
     def actual_observation():
         records=h.read()
         latest=records[-1]["candidate"] if records else None
-        return derive(booted=ids[ROLES.index(role)],selected=selected,count_path=count,
-                      native=status,entries={p.name:read_regular(p) for p in entries.iterdir()},
+        live, payloads=capture(4,NativeIdentity(selected,count),
+                              lambda:{p.name:read_regular(p) for p in entries.iterdir()})
+        result=derive(booted=ids[ROLES.index(role)],selected=live.selected,count_path=live.count_path,
+                      native=status,entries=payloads,
                       latest_candidate=latest,health_validated=(action=="confirm"))
+        with os.fdopen(3,"w",closefd=False) as serial:
+            print("SUPRA_HISTORY_EFI_SAMPLE="+json.dumps({
+                  "selected":live.selected,"count":live.count_path,
+                  "assessment":result.assessment.value,"head":h.state().head},
+                  sort_keys=True),file=serial,flush=True)
+        return result
     def report_status(label, assessment, recommendation, idle=False, exhausted=None):
         # Only called after the corresponding role, EFI count, native status
         # and exact on-disk BLS inventory have been checked. The shell already

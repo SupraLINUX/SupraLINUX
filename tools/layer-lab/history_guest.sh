@@ -47,7 +47,7 @@ if [[ -e "$efi/LoaderBootCountPath-$guid" ]]; then count=$(decode "$efi/LoaderBo
 export SYSTEMD_ESP_PATH="$rt/esp"
 bless=/usr/lib/systemd/systemd-bless-boot
 status=$("$bless" status)
-journal() { chroot "$rt" /usr/bin/python3 -B /lab/history_guest.py "$role" "$selected" "$count" "$1" "$inventory" "$2" 3>/dev/ttyS0; }
+journal() { chroot "$rt" /usr/bin/python3 -B /lab/history_guest.py "$role" "$selected" "$count" "$1" "$inventory" "$2" 3>/dev/ttyS0 4<"$efi"; }
 journal "$status" observe
 if [[ "$role:$count:$status" = layer:/loader/entries/supra-history-b+1-1.conf:indeterminate ]]; then
     "$bless" good
