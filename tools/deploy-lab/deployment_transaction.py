@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
 import os
-from typing import Protocol
+from typing import Protocol, Callable
 
 from deployment_admission import Prepared, begin, prepare
 from deployment_history import History
@@ -36,8 +36,12 @@ class Planned:
 
 
 class Transaction:
-    def __init__(self, history: History, backend: Backend):
+    def __init__(self, history: History, backend: Backend, *,
+                 authorize: Callable[[str], None] | None = None):
         self.history, self.backend = history, backend
+        # Optional experimental verification hook, trusted configuration
+        # only. Existing unsigned fixture callers remain explicitly labs.
+        self._authorize = authorize if authorize is not None else lambda _: None
 
     @contextmanager
     def _exclusive(self):
@@ -56,6 +60,7 @@ class Transaction:
 
     def plan(self, candidate: str, *, expected_head: str) -> Planned:
         with self._exclusive():
+            self._authorize(candidate)
             observation = self.backend.observe()
             return Planned(prepare(self.history, observation, candidate,
                                    expected_head=expected_head), observation)
@@ -74,18 +79,22 @@ class Transaction:
             observation = self.backend.observe()
             if observation != plan.observation:
                 raise InvalidJournal("backend observation changed since plan")
+            self._authorize(p.candidate)
             head = begin(self.history, observation, p)
             self._check(plan, head)
             self.backend.stage(p)
+            self._authorize(p.candidate)
             self._check(plan, head)
             head = self.history.append(p.previous, p.candidate, "staged", expected_hash=head)
             self._check(plan, head)
             head = self.history.append(p.previous, p.candidate, "publish_intent",
                                        expected_hash=head)
             self._check(plan, head)
+            self._authorize(p.candidate)
             self.backend.publish(p)
             if self.backend.published_identity(p) != p.candidate:
                 raise InvalidJournal("publication identity not verified")
+            self._authorize(p.candidate)
             return self.history.append(p.previous, p.candidate, "published",
                                        expected_hash=head)
 
@@ -118,8 +127,10 @@ class Transaction:
             )
             if not allowed:
                 raise InvalidJournal("unsupported boot state for publication reconciliation")
+            self._authorize(p.candidate)
             if self.backend.published_identity(p) != p.candidate:
                 raise InvalidJournal("durable publication not verified")
+            self._authorize(p.candidate)
             if self.backend.observe() != observation:
                 raise InvalidJournal("boot observation changed during reconciliation")
             return self.history.append(p.previous, p.candidate, "published",

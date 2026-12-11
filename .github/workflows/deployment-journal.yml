@@ -15,4 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate journal and process interruption
-        run: python3 -m unittest discover -v -s tools/deploy-lab -p 'test_*.py'
+        run: |
+          command -v gpg gpgv gpgconf
+          gpgv --version | head -n 2
+          python3 -m unittest discover -v -s tools/deploy-lab -p 'test_*.py'
