@@ -44,7 +44,17 @@ if [[ "${2:-}" = runtime-only ]]; then
     test -x "$stage/usr/bin/python3"
     exit 0
 fi
-test "$#" -eq 1
+if [[ "${2:-}" = staging-capacity ]]; then
+    for tool in bash stat btrfs; do
+        path=$(command -v "$tool")
+        copy_file "$path"
+        copy_deps "$path"
+    done
+    install -m 0644 tools/layer-lab/staging_capacity.sh "$stage/lab/staging_capacity.sh"
+    install -m 0644 distribution/images/experimental-layer.json "$stage/lab/staging-plan.json"
+else
+    test "$#" -eq 1
+fi
 for name in btrfs vfat nls_cp437 nls_iso8859-1; do
     deps=$(modprobe -S "$version" --show-depends "$name")
     while read -r kind path _; do
@@ -54,6 +64,13 @@ done
 for path in /lib/modules/"$version"/modules.*; do
     if [[ -f "$path" ]]; then copy_file "$path"; fi
 done
+if [[ "${2:-}" = staging-capacity ]]; then
+    install -m 0755 tools/staging-capacity-lab/guest.py "$stage/supra-init"
+    truncate -s 512M "$work/root.raw"
+    mke2fs -q -F -t ext4 -L SUPRA_CAP_ROOT -d "$stage" "$work/root.raw"
+    printf '%s\n' "$version" > "$work/kernel-version.txt"
+    exit 0
+fi
 install -m 0755 tools/guest-publication-lab/guest.py "$stage/supra-init"
 for role in previous candidate; do
     printf 'title Supra publication %s\nlinux /vmlinuz\ninitrd /initrd.img\noptions ro\n' "$role" > "$stage/lab/$role.conf"
