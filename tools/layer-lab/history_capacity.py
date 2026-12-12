@@ -31,7 +31,8 @@ def verify_capacity_rejection(history,head,tx,candidate,entries,entry_bytes):
                     break
             else:raise ValueError("expected bounded ENOSPC")
             os.fsync(stream.fileno())
-            available=os.statvfs(entries).f_bavail*os.statvfs(entries).f_frsize
+            stats=os.statvfs(entries)
+            available=stats.f_bavail*stats.f_frsize
             try:
                 tx.plan(candidate,expected_head=head)
             except InvalidJournal as exc:

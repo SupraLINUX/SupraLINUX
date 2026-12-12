@@ -210,7 +210,9 @@ def verify(prefix,lab,recovery=False):
             if set(observation)!={"head","errno","filled_bytes","available","required","restored_available","allocation_unit"}:
                 raise ValueError("unexpected capacity evidence")
             unit=observation["allocation_unit"]
-            expected_required=((len(data[1])+unit-1)//unit+2)*unit
+            if type(unit) is not int or not 0<unit<=1024*1024:raise ValueError("invalid FAT allocation unit")
+            entry_bytes=(lab/"layer.conf").stat().st_size
+            expected_required=((entry_bytes+unit-1)//unit+2)*unit
             if (observation["head"]!="0"*64 or observation["errno"]!=28 or
                 not 0<observation["filled_bytes"]<=513*1024*1024 or
                 not 0<=observation["available"]<observation["required"] or
