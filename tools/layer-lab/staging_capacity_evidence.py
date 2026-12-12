@@ -8,7 +8,11 @@ def verify(plan,console):
     lines=console.splitlines()
     for name in ("BEFORE","AFTER_SNAPSHOT","BEFORE_INSTALL"):
         prefix="SUPRA_STAGE_CAPACITY_"+name+"="
-        matches=[(i,x[len(prefix):]) for i,x in enumerate(lines) if x.startswith(prefix)]
+        # Arch systemd forwards the guest script via a tagged journal line.
+        # Accept only the exact raw marker or that known transport prefix.
+        import re
+        pattern=re.compile(r"^(?:\[\s*\d+\.\d+\] supra-boot-probe\[\d+\]: )?"+re.escape(prefix)+r"([0-9]+ [0-9]+ [0-9]+)$")
+        matches=[(i,m.group(1)) for i,x in enumerate(lines) if (m:=pattern.fullmatch(x))]
         if len(matches)!=1:raise ValueError("missing unique capacity sample "+name)
         i,raw=matches[0]
         available,required,unit=map(int,raw.split())
