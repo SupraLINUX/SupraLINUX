@@ -6,7 +6,7 @@ work=$(realpath "$2")
 out=$(realpath "$3")
 lab="$work/layer"
 mkdir "$lab" "$lab/input"
-cp layer-input/{layer.tsv,expected.txt} "$lab/input/"
+cp layer-input/{layer.tsv,expected.txt,staging-budget.tsv} "$lab/input/"
 cp layer-packages/* "$lab/input/"
 truncate -s 64M "$lab/input.raw"
 mke2fs -q -F -t ext4 -L SUPRA_LAYER_IN -d "$lab/input" "$lab/input.raw"
@@ -53,6 +53,7 @@ done
 sha256sum -c "$out/rootfs-layer-source.sha256"
 sha256sum -c "$out/rootfs-layer-checkpoint.sha256"
 python3 tools/layer-lab/layer_evidence.py "$out"
+python3 tools/layer-lab/staging_capacity_evidence.py "$out"
 
 # Run the next firmware gate only after direct boot evidence is validated.
 bash tools/layer-lab/run_layer_uefi.sh "$work" "$out"

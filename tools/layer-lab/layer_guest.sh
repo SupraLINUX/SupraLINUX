@@ -33,6 +33,10 @@ test "$(btrfs property get -ts "$base" ro)" = ro=true
 test ! -e "$top/deployments/layer"
 test ! -e "$base/usr/bin/tree"
 test ! -e "$previous/usr/bin/tree"
+source /usr/local/libexec/supra-staging-capacity
+IFS=$'\t' read -r installed_bytes compressed_bytes < "$input/staging-budget.tsv"
+before_capacity=$(stage_capacity "$top" "$installed_bytes" "$compressed_bytes")
+printf 'SUPRA_STAGE_CAPACITY_BEFORE=%s\n' "$before_capacity"
 # The active ext4 root is never the transaction target.
 pacman -Q > "$out/active-before.txt"
 chroot "$base" pacman -Q > "$out/base-before.txt"
@@ -49,6 +53,8 @@ btrfs subvolume snapshot "$base" "$top/deployments/layer"
 mount -t btrfs -o subvol=deployments/layer /dev/vdb "$root"
 test "$(findmnt -n -o FSROOT --mountpoint "$root")" = /deployments/layer
 test "$(btrfs property get -ts "$root" ro)" = ro=false
+after_capacity=$(stage_capacity "$root" "$installed_bytes" "$compressed_bytes")
+printf 'SUPRA_STAGE_CAPACITY_AFTER_SNAPSHOT=%s\n' "$after_capacity"
 IFS=$'\t' read -r name version filename digest < "$input/layer.tsv"
 test "$name" = tree
 [[ "$filename" =~ ^tree-[A-Za-z0-9+_.@:-]+\.pkg\.tar\.(zst|xz)$ ]]
@@ -91,6 +97,8 @@ else
     test ! -e "$hookdir/zz-supra-interrupt.hook"
     printf '%s\n' 'Layer normal transaction'
 fi
+final_capacity=$(stage_capacity "$root" "$installed_bytes" "$compressed_bytes")
+printf 'SUPRA_STAGE_CAPACITY_BEFORE_INSTALL=%s\n' "$final_capacity"
 # Use libalpm for actual dependency/conflict, signature and hook enforcement.
 timeout --kill-after=5 120 pacman --config "$work/pacman.conf" --root "$root" \
     --dbpath "$root/var/lib/pacman" --cachedir "$root/var/cache/pacman/pkg" \

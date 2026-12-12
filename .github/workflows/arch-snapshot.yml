@@ -111,6 +111,7 @@ jobs:
           Path('layer-input/verification-input.tsv').write_text('\t'.join(pkg[k] for k in ('name', 'sha256', 'url')) + '\n')
           Path('layer-input/layer.tsv').write_text('\t'.join(pkg[k] for k in ('name', 'version', 'filename', 'sha256')) + '\n')
           Path('layer-input/expected.txt').write_text(''.join(f'{n} {v}\n' for n, v in sorted(plan['expected_inventory'].items())))
+          Path('layer-input/staging-budget.tsv').write_text(f"{plan['installed_bytes']}\t{plan['compressed_bytes']}\n")
           PY
           builder=$(head -n 1 evidence/build-input.txt)
           docker run --rm --platform linux/amd64 --security-opt no-new-privileges \
