@@ -1,0 +1,24 @@
+# The real frozen metadata/signature/plan gate is run in arch-snapshot.yml
+# against artifacts from that same workflow. This independent fast gate is
+# deliberately offline and cannot certify a real package plan.
+name: Offline package layer contracts
+on:
+  push:
+    branches: ['research/d00-atomic-validation']
+    paths: ['tools/layer-lab/**', 'distribution/images/experimental-layer.json', '.github/workflows/layer-plan.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline contract tests
+        run: python3 -m unittest discover -v -s tools/layer-lab -p 'test_*.py'
+      - name: State the validation boundary
+        run: |
+          echo 'Offline contracts only. Real frozen package plan, signature verification and installation are covered by Frozen Arch snapshot probe.'
