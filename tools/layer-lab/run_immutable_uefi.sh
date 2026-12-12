@@ -69,10 +69,14 @@ bash tools/layer-lab/run_immutable_bootcount.sh "$work" "$out"
 # Independent private disks: run the new history gate first so an unrelated
 # late journal infrastructure failure cannot prevent its evidence.
 history_rc=0
+recovery_rc=0
 journal_rc=0
 bash tools/layer-lab/run_immutable_history.sh "$work" "$out" > "$out/rootfs-history-driver.log" 2>&1 || history_rc=$?
 cat "$out/rootfs-history-driver.log"
+bash tools/layer-lab/run_immutable_history.sh "$work" "$out" recovery > "$out/rootfs-history-recovery-driver.log" 2>&1 || recovery_rc=$?
+cat "$out/rootfs-history-recovery-driver.log"
+printf '{"schema":1,"signed_recovery_exit":%s}\n' "$recovery_rc" > "$out/rootfs-history-recovery-exit.json"
 bash tools/layer-lab/run_immutable_journal.sh "$work" "$out" > "$out/rootfs-arch-journal-driver.log" 2>&1 || journal_rc=$?
 cat "$out/rootfs-arch-journal-driver.log"
 printf '{"schema":1,"history_exit":%s,"journal_exit":%s}\n' "$history_rc" "$journal_rc" > "$out/rootfs-history-and-journal-exits.json"
-(( history_rc == 0 && journal_rc == 0 ))
+(( history_rc == 0 && recovery_rc == 0 && journal_rc == 0 ))

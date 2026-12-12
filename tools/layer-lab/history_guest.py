@@ -8,6 +8,7 @@ import tempfile
 
 from deployment_history import History
 from deployment_transaction import Transaction
+from deployment_journal import InvalidJournal
 from release_identity import Anchor,CandidateTrust
 from boot_observation import derive
 from native_identity import NativeIdentity, capture
@@ -28,8 +29,13 @@ def check(value, msg):
     if not value: raise ValueError(msg)
 
 
+class LostPublicationReceipt(Exception):
+    """Controlled fault at the durable publication boundary, not power loss."""
+
+
 def main():
     role,selected,count,status,inventory,action=sys.argv[1:]
+    recovery=Path("/lab/signed-recovery").is_file()
     entries=Path("/esp/loader/entries")
     data=[Path("/lab/"+x+".conf").read_bytes() for x in ROLES]
     ids=[identity(x) for x in data]
@@ -88,15 +94,17 @@ def main():
                   "assessment":assessment.value,"exhausted_candidate":exhausted,
                   "projection":asdict(projected)},sort_keys=True),file=serial,flush=True)
         return projected.journal_head
+    def transaction_marker(event,previous,candidate):
+        with os.fdopen(3,"w",closefd=False) as serial:
+            print("SUPRA_HISTORY_TRANSACTION="+json.dumps({
+                "event":event,"previous":ids[previous],"candidate":ids[candidate],
+                "head":h.state().head},sort_keys=True),file=serial,flush=True)
     def publish(previous,candidate,name,head):
         before={NAMES[i]:i for i in range(previous+1)}
         after=dict(before)
         after[name]=candidate
         def marker(event):
-            with os.fdopen(3,"w",closefd=False) as serial:
-                print("SUPRA_HISTORY_TRANSACTION="+json.dumps({
-                    "event":event,"previous":ids[previous],"candidate":ids[candidate],
-                    "head":h.state().head},sort_keys=True),file=serial,flush=True)
+            transaction_marker(event,previous,candidate)
         class Backend:
             def observe(self):
                 # Recheck exact ESP inventory and payloads on every sample.
@@ -131,6 +139,8 @@ def main():
                 result=identity(read_regular(entries/name))
                 signed_marker("published",verify_release(candidate,name))
                 marker("publication_verified")
+                if recovery and candidate==1:
+                    raise LostPublicationReceipt()
                 return result
         def authorize(candidate_id):
             check(candidate_id==ids[candidate],"wrong signed candidate")
@@ -140,9 +150,57 @@ def main():
         tx=Transaction(h,Backend(),authorize=authorize)
         planned=tx.plan(ids[candidate],expected_head=head)
         check(planned.admission.previous==ids[previous],"Wrong admitted base")
-        published=tx.execute(planned)
+        try:
+            published=tx.execute(planned)
+        except LostPublicationReceipt:
+            check(recovery and candidate==1 and h.state().phase=="publish_intent","wrong injected boundary")
+            observe(after)
+            marker("publication_interrupted")
+            return
+        check(not recovery or candidate!=1,"missing mandatory interruption")
         check(h.state().head==published and h.state().phase=="published","Publication not recorded")
         marker("journal_published")
+    def reconcile_b(head):
+        # No stage/publish operation is allowed during reconciliation.
+        # Check the actual counted name and sync it again; no cached receipt.
+        class Backend:
+            def observe(self):
+                observe({NAMES[0]:0,B_TRIAL:1})
+                return actual_observation()
+            def stage(self,plan):
+                raise ValueError("recovery attempted to restage")
+            def publish(self,plan):
+                raise ValueError("recovery attempted to republish")
+            def published_identity(self,plan):
+                check((plan.previous,plan.candidate)==(ids[0],ids[1]),"wrong recovery identities")
+                observe({NAMES[0]:0,B_TRIAL:1})
+                sync_published(entries,data[1],B_TRIAL)
+                signed_marker("reconciled",verify_release(1,B_TRIAL))
+                transaction_marker("reconciliation_verified",0,1)
+                return identity(read_regular(entries/B_TRIAL))
+        backend=Backend()
+        # A cryptographically valid envelope under an untrusted signer pin
+        # must be rejected during actual counted-boot reconciliation.
+        wrong="0"*40 if anchor.fingerprint!="0"*40 else "1"*40
+        bad=CandidateTrust(Path("/lab/releases/layer"),Anchor(anchor.keyring,wrong))
+        before=h.read()
+        def reject(candidate):
+            bad.verify_esp(candidate,"/esp",expected["layer"],entry_name=B_TRIAL)
+        try:
+            Transaction(h,backend,authorize=reject).reconcile_publication(expected_head=head)
+        except InvalidJournal as exc:
+            check(str(exc)=="release signer not pinned","unexpected rejection reason")
+        else:
+            raise ValueError("untrusted signer admitted during recovery")
+        check(h.read()==before and h.state().head==head,"rejected recovery changed history")
+        observe({NAMES[0]:0,B_TRIAL:1})
+        transaction_marker("reconciliation_rejected",0,1)
+        def authorize(candidate):
+            check(candidate==ids[1],"wrong recovery candidate")
+            verify_release(1,B_TRIAL)
+        published=Transaction(h,backend,authorize=authorize).reconcile_publication(expected_head=head)
+        check(h.state().head==published and h.state().phase=="published","recovery did not record publication")
+        transaction_marker("journal_reconciled",0,1)
     state=h.state()
     a,b,c=NAMES
     if action=="confirm":
@@ -161,13 +219,21 @@ def main():
             publish(0,1,B_COUNT,head)
             step="publish_b"
         elif role=="layer" and count=="/loader/entries/"+B_TRIAL:
-            check(status=="indeterminate" and state.transactions==1 and state.phase=="published","Unexpected B trial")
+            check(status=="indeterminate" and state.transactions==1 and state.phase==("publish_intent" if recovery else "published"),"Unexpected B trial")
             observe({a:0,B_TRIAL:1})
+            if recovery:
+                head=report_status("before-reconcile-b",BootState.COUNTED,"record_observed_publication")
+                reconcile_b(head)
             report_status("trial-b",BootState.COUNTED,"await_health")
             step="trial_b"
         elif role=="layer" and count=="none":
             check(status=="clean" and state.known_good==ids[1],"B not confirmed")
-            if state.transactions==1:
+            if recovery:
+                check(state.transactions==1 and state.phase=="confirmed","wrong recovered terminal state")
+                observe({a:0,b:1})
+                report_status("persist-b",BootState.CLEAN,"terminal_consistent",True)
+                step="persist_b"
+            elif state.transactions==1:
                 check(state.phase=="confirmed","Unexpected B terminal state")
                 observe({a:0,b:1})
                 head=report_status("before-publish-c",BootState.CLEAN,"terminal_consistent",True)

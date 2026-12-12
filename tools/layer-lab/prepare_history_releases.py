@@ -17,13 +17,15 @@ def identity(path):
     with path.open("rb") as stream:
         return {"sha256":hashlib.file_digest(stream,"sha256").hexdigest(),"size":path.stat().st_size}
 
-def main(out,lab):
+def main(out,lab,prefix):
+    if prefix not in ("rootfs-history","rootfs-history-recovery"):
+        raise ValueError("unsupported history signing lane")
     root=lab/"stage/lab"
     anchor=root/"anchor"
     anchor.mkdir()
     releases=root/"releases"
     releases.mkdir()
-    evidence=out/"rootfs-history-signatures"
+    evidence=out/(prefix+"-signatures")
     evidence.mkdir()
     shared=releases/"assets"
     shared.mkdir()
@@ -67,4 +69,4 @@ def main(out,lab):
             subprocess.run(["/usr/bin/gpgconf","--homedir",home,"--kill","all"],
                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
 
-if __name__=="__main__": main(*map(Path,sys.argv[1:]))
+if __name__=="__main__": main(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3] if len(sys.argv)==4 else "rootfs-history")

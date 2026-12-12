@@ -4,9 +4,17 @@ set -euo pipefail
 work=$(realpath "$1")
 out=$(realpath "$2")
 source="$work/layer/immutable"
-lab="$source/history"
+mode=${3:-normal}
+case "$mode" in
+    normal) suffix=; phases=(publish-b trial-b publish-c trial-c exhausted-c rollback-c persist-b);;
+    recovery) suffix=-recovery; phases=(publish-b trial-b persist-b);;
+    *) exit 1;;
+esac
+lab="$source/history$suffix"
+prefix="$out/rootfs-history$suffix"
 mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" signed-history
+if [[ "$mode" = recovery ]]; then printf '1\n' > "$lab/stage/lab/signed-recovery"; fi
 install -m 0644 tools/deploy-lab/{deployment_history,deployment_status,deployment_admission,boot_observation,deployment_transaction,native_identity,release_identity}.py "$lab/stage/lab/"
 install -m 0644 tools/layer-lab/{history_guest.sh,history_guest.py} "$lab/stage/lab/"
 cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$lab/disk.raw"
@@ -37,7 +45,7 @@ cp "$lab/inventories.json" "$lab/stage/lab/"
 # No private signing material is placed in the guest or evidence.
 mcopy -i "$lab/esp.fat" ::/vmlinuz-linux-lts "$lab/kernel"
 mcopy -i "$lab/esp.fat" ::/initramfs-linux-lts.img "$lab/initrd"
-python3 tools/layer-lab/prepare_history_releases.py "$out" "$lab"
+python3 tools/layer-lab/prepare_history_releases.py "$out" "$lab" "rootfs-history$suffix"
 mdel -i "$lab/esp.fat" ::/loader/entries/supra-immutable-staged.conf
 mcopy -i "$lab/esp.fat" "$lab/staged.conf" ::/loader/entries/supra-history-a.conf
 printf 'default supra-history-*\ntimeout 0\neditor no\nauto-entries no\nauto-firmware no\n' > "$lab/loader.conf"
@@ -47,8 +55,7 @@ truncate -s 512M "$lab/runtime.raw"
 mke2fs -q -F -t ext4 -L SUPRA_HIST_RT -d "$lab/stage" "$lab/runtime.raw"
 sha256sum "$lab/runtime.raw" > "$lab/runtime.sha256"
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$lab/vars.fd"
-prefix="$out/rootfs-history"
-for phase in publish-b trial-b publish-c trial-c exhausted-c rollback-c persist-b; do
+for phase in "${phases[@]}"; do
     bash tools/system-lab/rootfs_kvm_access.sh "$prefix-$phase-kvm.txt"
     timeout 240 qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 2048 -smp 2 -display none -monitor none -serial stdio -nic none -no-reboot \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -73,10 +80,14 @@ for phase in publish-b trial-b publish-c trial-c exhausted-c rollback-c persist-
         exhausted-c|rollback-c|persist-b) c=supra-history-c+0-2.conf;;
         *) c=;;
     esac
-    if [[ -n "$c" ]]; then mtype -i "$img" "::/loader/entries/$c" | cmp - "$lab/layer-next.conf"; fi
+    if [[ "$mode" = normal && -n "$c" ]]; then mtype -i "$img" "::/loader/entries/$c" | cmp - "$lab/layer-next.conf"; fi
 done
 sha256sum -c "$lab/runtime.sha256"
 sgdisk --verify "$lab/disk.raw" | tee "$prefix-gpt.txt"
-python3 tools/layer-lab/history_evidence.py "$prefix" "$lab"
+if [[ "$mode" = recovery ]]; then
+    python3 tools/layer-lab/history_evidence.py "$prefix" "$lab" recovery
+else
+    python3 tools/layer-lab/history_evidence.py "$prefix" "$lab"
+fi
 sha256sum -c "$out/rootfs-layer-checkpoint.sha256"
 rm -- "$lab/disk.raw" "$lab/state.raw" "$lab/runtime.raw"
