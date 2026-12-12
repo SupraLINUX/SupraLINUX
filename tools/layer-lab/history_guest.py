@@ -11,6 +11,8 @@ from deployment_transaction import Transaction
 from deployment_journal import InvalidJournal
 from release_identity import Anchor,CandidateTrust
 from history_negative import verify_negative_destinations
+from publication_capacity import require_capacity
+from history_capacity import verify_capacity_rejection
 from boot_observation import derive
 from native_identity import NativeIdentity, capture
 from deployment_status import BootState, Observation, snapshot
@@ -147,8 +149,13 @@ def main():
             check(candidate_id==ids[candidate],"wrong signed candidate")
             # Before publication require signed source and the actual ESP
             # boot assets. Once published also re-read the durable entry.
-            verify_release(candidate,name if (entries/name).exists() else None)
+            exists=(entries/name).exists()
+            verify_release(candidate,name if exists else None)
+            if not exists:require_capacity(entries,len(data[candidate]))
         tx=Transaction(h,Backend(),authorize=authorize)
+        if recovery and candidate==1:
+            verify_capacity_rejection(h,head,tx,ids[candidate],entries,len(data[candidate]))
+            observe(before)
         planned=tx.plan(ids[candidate],expected_head=head)
         check(planned.admission.previous==ids[previous],"Wrong admitted base")
         try:

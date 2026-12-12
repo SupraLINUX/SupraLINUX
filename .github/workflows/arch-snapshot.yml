@@ -2,7 +2,7 @@ name: Frozen Arch snapshot probe
 on:
   push:
     branches: ['research/d00-atomic-validation']
-    paths: ['distribution/images/experimental-base.json', 'tools/system-lab/*snapshot*', 'tools/system-lab/*rootfs*', 'tools/layer-lab/**', 'tools/deploy-lab/**', 'distribution/images/experimental-layer.json', 'tools/ci/install-ubuntu-vm-tools.sh', '.github/workflows/arch-snapshot.yml']
+    paths: ['distribution/images/experimental-base.json', 'tools/system-lab/*snapshot*', 'tools/system-lab/*rootfs*', 'tools/layer-lab/**', 'tools/deploy-lab/**', '!tools/deploy-lab/test_*.py', 'distribution/images/experimental-layer.json', 'tools/ci/install-ubuntu-vm-tools.sh', '.github/workflows/arch-snapshot.yml']
   workflow_dispatch:
 permissions:
   contents: read

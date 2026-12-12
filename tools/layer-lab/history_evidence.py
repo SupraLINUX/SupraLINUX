@@ -89,6 +89,7 @@ def verify(prefix,lab,recovery=False):
     transaction_observations=[]
     efi_samples=[]
     negative=[]
+    capacity=[]
     for phase,steps,names in expected:
         lines=Path(prefix+"-"+phase+"-console.log").read_text(errors="replace").splitlines()
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_HISTORY_REPORT=")]
@@ -201,6 +202,23 @@ def verify(prefix,lab,recovery=False):
             raise ValueError("signed counted boot or stable rename order")
         if recovery and phase=="trial-b" and not tx_lines[0]<signed_lines[1]<tx_lines[1]<tx_lines[2]:
             raise ValueError("recovered signed entry not checked before append")
+        capacity_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_CAPACITY=")]
+        if recovery and phase=="publish-b":
+            if len(capacity_lines)!=1 or not status_line<capacity_lines[0]<tx_lines[0]:
+                raise ValueError("capacity rejection did not precede staging")
+            observation=json.loads(lines[capacity_lines[0]].split("=",1)[1])
+            if set(observation)!={"head","errno","filled_bytes","available","required","restored_available","allocation_unit"}:
+                raise ValueError("unexpected capacity evidence")
+            unit=observation["allocation_unit"]
+            expected_required=((len(data[1])+unit-1)//unit+2)*unit
+            if (observation["head"]!="0"*64 or observation["errno"]!=28 or
+                not 0<observation["filled_bytes"]<=513*1024*1024 or
+                not 0<=observation["available"]<observation["required"] or
+                observation["required"]!=expected_required or
+                observation["restored_available"]<expected_required):
+                raise ValueError("invalid actual ESP capacity evidence")
+            capacity.append(observation)
+        elif capacity_lines:raise ValueError("unexpected capacity test")
         negative_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_NEGATIVE=")]
         actual_negative=[json.loads(lines[i].split("=",1)[1]) for i in negative_lines]
         if recovery and phase=="trial-b":
@@ -231,7 +249,8 @@ def verify(prefix,lab,recovery=False):
             "fresh_efi_identity_samples_verified":True,"efi_samples":efi_samples,
             "efi_sample_count":len(efi_samples)}
     if recovery:
-        result.update(schema=4,signed_counted_reconciliation_verified=True,
+        result.update(schema=5,signed_counted_reconciliation_verified=True,
+                      actual_esp_capacity_rejected=True,capacity_observations=capacity,
                       negative_esp_verification_count=len(negative),negative_esp_verification=negative,
                       wrong_signer_recovery_rejected=True,republication_verified_absent=True,
                       controlled_receipt_loss_verified=True,physical_power_loss_verified=False)

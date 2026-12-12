@@ -15,8 +15,8 @@ prefix="$out/rootfs-history$suffix"
 mkdir "$lab"
 bash tools/guest-publication-lab/build.sh "$lab" signed-history
 if [[ "$mode" = recovery ]]; then printf '1\n' > "$lab/stage/lab/signed-recovery"; fi
-install -m 0644 tools/deploy-lab/{deployment_history,deployment_status,deployment_admission,boot_observation,deployment_transaction,native_identity,release_identity}.py "$lab/stage/lab/"
-install -m 0644 tools/layer-lab/{history_guest.sh,history_guest.py,history_negative.py} "$lab/stage/lab/"
+install -m 0644 tools/deploy-lab/{deployment_history,deployment_status,deployment_admission,boot_observation,deployment_transaction,native_identity,release_identity,publication_capacity}.py "$lab/stage/lab/"
+install -m 0644 tools/layer-lab/{history_guest.sh,history_guest.py,history_negative.py,history_capacity.py} "$lab/stage/lab/"
 cp --reflink=auto --sparse=always "$source/uefi/disk.raw" "$lab/disk.raw"
 cp --reflink=auto --sparse=always "$source/uefi-state.raw" "$lab/state.raw"
 cp "$source/uefi/esp.fat" "$lab/esp.fat"
