@@ -158,3 +158,58 @@ class SignedCandidateTests(unittest.TestCase):
         (esp/"vmlinuz-linux-lts").unlink()
         (esp/"vmlinuz-linux-lts").symlink_to(self.bundle/"vmlinuz")
         with self.assertRaises(InvalidJournal): self.trust.verify_esp(B,esp,inv)
+
+    def make_destination(self):
+        esp=self.bundle.parent/"esp"
+        entries=esp/"loader"/"entries"
+        entries.mkdir(parents=True)
+        for name,source in (("vmlinuz-linux-lts","vmlinuz"),("initramfs-linux-lts.img","initrd.img")):
+            (esp/name).write_bytes((self.bundle/source).read_bytes())
+        return esp,entries/"supra-history-b+2.conf",self.manifest["assets"]["inventory.txt"]["sha256"]
+
+    def test_destination_changes_before_begin_and_after_stage_rejected(self):
+        esp,target,inv=self.make_destination()
+        def authorize(candidate):
+            self.trust.verify_esp(candidate,esp,inv,entry_name=target.name if target.exists() else None)
+        tx=Transaction(self.h,self.backend,authorize=authorize)
+        plan=tx.plan(B,expected_head=ZERO)
+        kernel=esp/"vmlinuz-linux-lts"
+        kernel.write_bytes(b"changed destination")
+        with self.assertRaisesRegex(InvalidJournal,"signed ESP boot asset differs"):
+            tx.execute(plan)
+        self.assertEqual(self.h.read(),[])
+        kernel.write_bytes((self.bundle/"vmlinuz").read_bytes())
+        stage=self.backend.stage
+        def changed(p):
+            stage(p)
+            (esp/"initramfs-linux-lts.img").write_bytes(b"changed destination during stage")
+        self.backend.stage=changed
+        with self.assertRaisesRegex(InvalidJournal,"signed ESP boot asset differs"):
+            tx.execute(plan)
+        self.assertEqual(self.h.state().phase,"prepared")
+        self.assertEqual(self.backend.publish_calls,0)
+        self.assertFalse(target.exists())
+
+    def test_destination_changes_after_publication_prevent_journal_advance(self):
+        esp,target,inv=self.make_destination()
+        def authorize(candidate):
+            self.trust.verify_esp(candidate,esp,inv,entry_name=target.name if target.exists() else None)
+        tx=Transaction(self.h,self.backend,authorize=authorize)
+        plan=tx.plan(B,expected_head=ZERO)
+        publish=self.backend.publish
+        def changed(p):
+            publish(p)
+            target.write_bytes(b"invalid actual BLS")
+        self.backend.publish=changed
+        with self.assertRaisesRegex(InvalidJournal,"signed destination BLS differs"):
+            tx.execute(plan)
+        self.assertEqual(self.h.state().phase,"publish_intent")
+        self.assertEqual(self.backend.publish_calls,1)
+        head=self.h.state().head
+        with self.assertRaisesRegex(InvalidJournal,"signed destination BLS differs"):
+            tx.reconcile_publication(expected_head=head)
+        self.assertEqual(self.h.state().head,head)
+        target.write_bytes(PAYLOAD)
+        tx.reconcile_publication(expected_head=head)
+        self.assertEqual(self.h.state().phase,"published")
+        self.assertEqual(self.backend.publish_calls,1)
