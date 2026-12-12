@@ -88,6 +88,7 @@ def verify(prefix,lab,recovery=False):
     status_observations=[]
     transaction_observations=[]
     efi_samples=[]
+    negative=[]
     for phase,steps,names in expected:
         lines=Path(prefix+"-"+phase+"-console.log").read_text(errors="replace").splitlines()
         reports=[json.loads(x.split("=",1)[1]) for x in lines if x.startswith("SUPRA_HISTORY_REPORT=")]
@@ -200,6 +201,21 @@ def verify(prefix,lab,recovery=False):
             raise ValueError("signed counted boot or stable rename order")
         if recovery and phase=="trial-b" and not tx_lines[0]<signed_lines[1]<tx_lines[1]<tx_lines[2]:
             raise ValueError("recovered signed entry not checked before append")
+        negative_lines=[i for i,x in enumerate(lines) if x.startswith("SUPRA_HISTORY_NEGATIVE=")]
+        actual_negative=[json.loads(lines[i].split("=",1)[1]) for i in negative_lines]
+        if recovery and phase=="trial-b":
+            head=sha(canonical(chain[2]))
+            expected_negative=[
+                {"asset":"kernel","reason":"signed ESP boot asset differs","head":head,"restored_sha256":boot_assets["vmlinuz-linux-lts"]["sha256"]},
+                {"asset":"initrd","reason":"signed ESP boot asset differs","head":head,"restored_sha256":boot_assets["initramfs-linux-lts.img"]["sha256"]},
+                {"asset":"bls","reason":"signed destination BLS differs","head":head,"restored_sha256":ids[1]},
+                {"asset":"inventory","reason":"signed package inventory differs","head":head,"restored_sha256":inv["layer"]},
+            ]
+            if actual_negative!=expected_negative or not tx_lines[0]<negative_lines[0]<negative_lines[-1]<signed_lines[1]<native:
+                raise ValueError("negative verification evidence mismatch")
+            negative.extend(actual_negative)
+        elif actual_negative:
+            raise ValueError("unexpected negative verification")
         signed.extend(received)
         observations.extend(reports)
     result={"schema":2,"signed_esp_destination_verified":True,"signed_release_receipts":signed,
@@ -215,7 +231,8 @@ def verify(prefix,lab,recovery=False):
             "fresh_efi_identity_samples_verified":True,"efi_samples":efi_samples,
             "efi_sample_count":len(efi_samples)}
     if recovery:
-        result.update(schema=3,signed_counted_reconciliation_verified=True,
+        result.update(schema=4,signed_counted_reconciliation_verified=True,
+                      negative_esp_verification_count=len(negative),negative_esp_verification=negative,
                       wrong_signer_recovery_rejected=True,republication_verified_absent=True,
                       controlled_receipt_loss_verified=True,physical_power_loss_verified=False)
     Path(prefix+"-report.json").write_text(json.dumps(result,sort_keys=True)+"\n")

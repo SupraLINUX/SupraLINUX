@@ -10,6 +10,7 @@ from deployment_history import History
 from deployment_transaction import Transaction
 from deployment_journal import InvalidJournal
 from release_identity import Anchor,CandidateTrust
+from history_negative import verify_negative_destinations
 from boot_observation import derive
 from native_identity import NativeIdentity, capture
 from deployment_status import BootState, Observation, snapshot
@@ -195,6 +196,10 @@ def main():
         check(h.read()==before and h.state().head==head,"rejected recovery changed history")
         observe({NAMES[0]:0,B_TRIAL:1})
         transaction_marker("reconciliation_rejected",0,1)
+        # Negative checks operate only on this disposable, already booted
+        # VM's ESP. Restore and verify exact bytes before proceeding.
+        verify_negative_destinations(h,head,trust[1],ids[1],expected["layer"],B_TRIAL)
+        observe({NAMES[0]:0,B_TRIAL:1})
         def authorize(candidate):
             check(candidate==ids[1],"wrong recovery candidate")
             verify_release(1,B_TRIAL)
