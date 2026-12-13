@@ -1,0 +1,26 @@
+name: Private Btrfs staging capacity pressure
+on:
+  push:
+    branches: ['research/d00-atomic-validation']
+    paths: ['tools/staging-capacity-lab/**', 'tools/layer-lab/staging_capacity.sh', 'tools/guest-publication-lab/build.sh', 'distribution/images/experimental-layer.json', '.github/workflows/staging-capacity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pressure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install isolated VM tools
+        run: bash tools/ci/install-ubuntu-vm-tools.sh qemu-system-x86 qemu-utils linux-image-virtual initramfs-tools e2fsprogs btrfs-progs
+      - name: Real Btrfs allocation pressure and immutable prior generation
+        run: bash tools/staging-capacity-lab/run.sh evidence-capacity
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: btrfs-staging-pressure
+          path: evidence-capacity/
+          retention-days: 7

@@ -1,0 +1,27 @@
+name: Guest Btrfs and VFAT publication lab
+on:
+  push:
+    branches: ['research/d00-atomic-validation']
+    paths: ['tools/guest-publication-lab/**', 'tools/deploy-lab/entry_publication.py', 'tools/deploy-lab/deployment_journal.py', 'tools/layer-lab/interrupt_vm.py', '.github/workflows/guest-publication.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publication:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install isolated VM tools
+        run: bash tools/ci/install-ubuntu-vm-tools.sh qemu-system-x86 qemu-utils linux-image-virtual initramfs-tools e2fsprogs dosfstools mtools btrfs-progs
+      - name: Interrupt guest before and after individual entry publication
+        run: bash tools/guest-publication-lab/run.sh evidence-guest-publication
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guest-publication
+          path: evidence-guest-publication/
+          retention-days: 7
+          if-no-files-found: warn

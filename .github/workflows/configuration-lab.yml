@@ -1,0 +1,18 @@
+name: Configuration merge lab
+on:
+  push:
+    branches: ['research/d00-atomic-validation']
+    paths: ['tools/config-lab/**', '.github/workflows/configuration-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  merge-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 --version
+      - run: python3 -m unittest discover -v -s tools/config-lab -p 'test_*.py'
