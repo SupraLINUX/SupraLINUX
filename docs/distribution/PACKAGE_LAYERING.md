@@ -48,3 +48,6 @@ Extend the existing disposable Arch KVM preparation with a separate unpublished 
 
 ## Native dependency rejection and authenticated reinstall (IMPLEMENTED, CI pending)
 Within the same private removal snapshot, libalpm must reject a request to remove glibc because tree requires it, preserving exact logical content and inventory. The successful tree removal is followed by a signed offline reinstall of the same frozen package. Verify exact inventory, executable identity and version, and retain the old source snapshot checks. No dependency bypass, external mirror, production package modification, upgrade or replacement claim. Host oracle schema 2 adds negative tests; CI pending.
+
+### Dependency probe correction
+[49070630762](https://github.com/SupraLINUX/SupraLINUX/actions/runs/49070630762), rootfs job 150943235724: resolution and offline tests PASS; runtime stopped at the logical digest before the negative dependency transaction. The new digest had been taken with proc/sys/dev mounted. Move those mounts after the rejection and its before/after logical digest comparison, retaining exact hashes, exit status and dependency diagnostics. Dependency rejection and reinstall remain NOT_RUN for the failed attempt; retry pending.

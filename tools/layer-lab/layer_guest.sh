@@ -159,9 +159,6 @@ done
     }
     trap removal_cleanup EXIT
     write_layer_pacman_config "$removal" "$work/removal-pacman.conf"
-    mount -t proc proc "$removal/proc"
-    mount -t sysfs sysfs "$removal/sys"
-    mount --bind /dev "$removal/dev"
     # Negative dependency gate: the fixture explicitly requires glibc.
     # A rejected transaction must not mutate the package inventory or filesystem.
     chroot "$removal" pacman -Qi tree > "$out/removal-dependency-info.txt"
@@ -179,6 +176,11 @@ done
     cmp "$out/removal-negative-before.txt" "$out/removal-negative-after.txt"
     cmp "$out/removal-negative-before.sha256" "$out/removal-negative-after.sha256"
     printf '%s\n' SUPRA_LAYER_DEPENDENCY_REJECTED > /dev/ttyS0
+    # Hash only the unmounted logical root. The rejected transaction requires
+    # no chroot mounts: libalpm must stop before package scripts or hooks.
+    mount -t proc proc "$removal/proc"
+    mount -t sysfs sysfs "$removal/sys"
+    mount --bind /dev "$removal/dev"
     # No cascade, recursive removal, dependency bypass or change to original stage.
     timeout --kill-after=5 120 pacman --config "$work/removal-pacman.conf" --root "$removal" \
         --dbpath "$removal/var/lib/pacman" --cachedir "$removal/var/cache/pacman/pkg" \
