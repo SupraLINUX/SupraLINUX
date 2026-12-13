@@ -9,10 +9,15 @@ from layer_evidence import inventory, ordered_marker
 
 def report(plan, files):
     console = files("prepare-console.log")
+    ordered_marker(console, "SUPRA_LAYER_DEPENDENCY_REJECTED")
+    ordered_marker(console, "SUPRA_LAYER_REINSTALL_VERIFIED")
     ordered_marker(console, "SUPRA_LAYER_REMOVAL_VERIFIED")
     ordered_marker(console, "SUPRA_LAYER_PREPARED")
     lines = console.splitlines()
-    if lines.index("SUPRA_LAYER_REMOVAL_VERIFIED") >= lines.index("SUPRA_LAYER_PREPARED"):
+    markers = ("SUPRA_LAYER_DEPENDENCY_REJECTED", "SUPRA_LAYER_REINSTALL_VERIFIED",
+               "SUPRA_LAYER_REMOVAL_VERIFIED", "SUPRA_LAYER_PREPARED")
+    positions = [lines.index(marker) for marker in markers]
+    if positions != sorted(set(positions)):
         raise ValueError("removal occurred after preparation")
     expected = plan["expected_inventory"]
     name = plan["addition"]["name"]
@@ -32,7 +37,26 @@ def report(plan, files):
     log = files("removal.log")
     if not log.strip() or re.search(r"(^|\s)(error:|failed to execute|failed to run)", log, re.I):
         raise ValueError("missing or failed removal transaction")
-    return {"schema": 1, "native_package_removal_verified": True,
+    for phase in ("before", "after"):
+        if inventory(files(f"removal-negative-{phase}.txt")) != expected:
+            raise ValueError("dependency rejection changed inventory")
+    negative_before = files("removal-negative-before.sha256").strip()
+    negative_after = files("removal-negative-after.sha256").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}  -", negative_before) or negative_before != negative_after:
+        raise ValueError("dependency rejection changed filesystem")
+    if not re.search(r"removing glibc breaks dependency .*glibc.* required by tree",
+                     files("removal-negative.log")):
+        raise ValueError("missing exact dependency rejection")
+    if inventory(files("removal-reinstall-installed.txt")) != expected:
+        raise ValueError("reinstalled inventory mismatch")
+    reinstall_log = files("removal-reinstall.log")
+    if not reinstall_log.strip() or re.search(r"(^|\s)(error:|failed to execute|failed to run)", reinstall_log, re.I):
+        raise ValueError("failed reinstall")
+    if not files("tree-version.txt").strip() or files("removal-reinstall-version.txt") != files("tree-version.txt"):
+        raise ValueError("reinstalled version mismatch")
+    return {"schema": 2, "native_package_removal_verified": True,
+            "dependency_rejection_verified": True, "same_version_reinstall_verified": True,
+            "package_upgrade_verified": False,
             "source_inventory_preserved": True, "source_content_preserved": True,
             "before_count": len(expected), "after_count": len(base),
             "unpublished_disposable_snapshot": True,

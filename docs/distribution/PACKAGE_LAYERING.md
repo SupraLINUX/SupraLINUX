@@ -45,3 +45,6 @@ Run [46090085574](https://github.com/SupraLINUX/SupraLINUX/actions/runs/46090085
 
 ## Native package removal fixture (IMPLEMENTED, CI pending)
 Extend the existing disposable Arch KVM preparation with a separate unpublished Btrfs snapshot of the installed tree layer. Pacman removes only tree with normal dependency enforcement; exact original base inventory, absent executable, unchanged boot assets, source inventory and logical content digest required. The temporary removal snapshot is discarded after verification; the previous additive and boot regressions retain the original stage. Host oracle and independent offline negative tests added. No removal boot/activation, arbitrary package removal, AUR, replacement or production claim. CI pending.
+
+## Native dependency rejection and authenticated reinstall (IMPLEMENTED, CI pending)
+Within the same private removal snapshot, libalpm must reject a request to remove glibc because tree requires it, preserving exact logical content and inventory. The successful tree removal is followed by a signed offline reinstall of the same frozen package. Verify exact inventory, executable identity and version, and retain the old source snapshot checks. No dependency bypass, external mirror, production package modification, upgrade or replacement claim. Host oracle schema 2 adds negative tests; CI pending.

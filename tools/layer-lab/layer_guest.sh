@@ -162,6 +162,23 @@ done
     mount -t proc proc "$removal/proc"
     mount -t sysfs sysfs "$removal/sys"
     mount --bind /dev "$removal/dev"
+    # Negative dependency gate: the fixture explicitly requires glibc.
+    # A rejected transaction must not mutate the package inventory or filesystem.
+    chroot "$removal" pacman -Qi tree > "$out/removal-dependency-info.txt"
+    chroot "$removal" pacman -Q > "$out/removal-negative-before.txt"
+    layer_digest "$removal" > "$out/removal-negative-before.sha256"
+    status=0
+    timeout --kill-after=5 120 pacman --config "$work/removal-pacman.conf" --root "$removal" \
+        --dbpath "$removal/var/lib/pacman" --cachedir "$removal/var/cache/pacman/pkg" \
+        --gpgdir "$keyring" --logfile "$work/removal-negative-pacman.log" --noconfirm \
+        -R glibc > "$out/removal-negative.log" 2>&1 || status=$?
+    test "$status" = 1
+    grep -E "removing glibc breaks dependency .*glibc.* required by tree" "$out/removal-negative.log"
+    chroot "$removal" pacman -Q > "$out/removal-negative-after.txt"
+    layer_digest "$removal" > "$out/removal-negative-after.sha256"
+    cmp "$out/removal-negative-before.txt" "$out/removal-negative-after.txt"
+    cmp "$out/removal-negative-before.sha256" "$out/removal-negative-after.sha256"
+    printf '%s\n' SUPRA_LAYER_DEPENDENCY_REJECTED > /dev/ttyS0
     # No cascade, recursive removal, dependency bypass or change to original stage.
     timeout --kill-after=5 120 pacman --config "$work/removal-pacman.conf" --root "$removal" \
         --dbpath "$removal/var/lib/pacman" --cachedir "$removal/var/cache/pacman/pkg" \
@@ -176,6 +193,20 @@ done
     for asset in vmlinuz-linux-lts initramfs-linux-lts.img; do
         cmp "$root/boot/$asset" "$removal/boot/$asset"
     done
+    # Restore from the exact authenticated package, not from the source tree.
+    # This is a reinstall of the same version, not an upgrade or replacement.
+    timeout --kill-after=5 120 pacman --config "$work/removal-pacman.conf" --root "$removal" \
+        --dbpath "$removal/var/lib/pacman" --cachedir "$removal/var/cache/pacman/pkg" \
+        --gpgdir "$keyring" --logfile "$removal/var/log/pacman.log" --noconfirm \
+        -U "$input/$filename" 2>&1 | tee "$out/removal-reinstall.log"
+    if grep -Ei '(^|[[:space:]])(error:|failed to execute|failed to run)' "$out/removal-reinstall.log"; then exit 1; fi
+    chroot "$removal" pacman -Q > "$out/removal-reinstall-installed.txt"
+    cmp "$out/removal-source-before.txt" "$out/removal-reinstall-installed.txt"
+    test "$(chroot "$removal" pacman -Q tree)" = "tree $version"
+    cmp "$root/usr/bin/tree" "$removal/usr/bin/tree"
+    chroot "$removal" /usr/bin/tree --version > "$out/removal-reinstall-version.txt"
+    cmp "$out/tree-version.txt" "$out/removal-reinstall-version.txt"
+    printf '%s\n' SUPRA_LAYER_REINSTALL_VERIFIED > /dev/ttyS0
     removal_cleanup
     trap - EXIT
     sync
