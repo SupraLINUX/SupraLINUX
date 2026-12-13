@@ -141,6 +141,54 @@ layer_digest "$previous" > "$out/previous-after-content.sha256"
 for role in base previous; do
     cmp "$out/$role-before-content.sha256" "$out/$role-after-content.sha256"
 done
+# Independent removal probe on a new, unpublished snapshot of the installed layer.
+# It never targets the active root or changes the existing boot candidate.
+(
+    removal="$top/deployments/removal-probe"
+    test ! -e "$removal"
+    layer_digest "$root" > "$out/removal-source-before.sha256"
+    chroot "$root" pacman -Q > "$out/removal-source-before.txt"
+    btrfs subvolume snapshot "$root" "$removal"
+    test "$(btrfs property get -ts "$removal" ro)" = ro=false
+    removal_cleanup() {
+        local rc=0
+        for path in "$removal/dev" "$removal/sys" "$removal/proc"; do
+            if mountpoint -q "$path"; then umount "$path" || rc=1; fi
+        done
+        return "$rc"
+    }
+    trap removal_cleanup EXIT
+    write_layer_pacman_config "$removal" "$work/removal-pacman.conf"
+    mount -t proc proc "$removal/proc"
+    mount -t sysfs sysfs "$removal/sys"
+    mount --bind /dev "$removal/dev"
+    # No cascade, recursive removal, dependency bypass or change to original stage.
+    timeout --kill-after=5 120 pacman --config "$work/removal-pacman.conf" --root "$removal" \
+        --dbpath "$removal/var/lib/pacman" --cachedir "$removal/var/cache/pacman/pkg" \
+        --gpgdir "$keyring" --logfile "$removal/var/log/pacman.log" --noconfirm \
+        -R tree 2>&1 | tee "$out/removal.log"
+    if grep -Ei '(^|[[:space:]])(error:|failed to execute|failed to run)' "$out/removal.log"; then exit 1; fi
+    chroot "$removal" pacman -Q > "$out/removal-installed.txt"
+    cmp "$out/base-before.txt" "$out/removal-installed.txt"
+    test ! -e "$removal/usr/bin/tree"
+    test ! -L "$removal/usr/bin/tree"
+    test -x "$root/usr/bin/tree"
+    for asset in vmlinuz-linux-lts initramfs-linux-lts.img; do
+        cmp "$root/boot/$asset" "$removal/boot/$asset"
+    done
+    removal_cleanup
+    trap - EXIT
+    sync
+    btrfs filesystem sync "$top"
+    layer_digest "$root" > "$out/removal-source-after.sha256"
+    chroot "$root" pacman -Q > "$out/removal-source-after.txt"
+    cmp "$out/removal-source-before.sha256" "$out/removal-source-after.sha256"
+    cmp "$out/removal-source-before.txt" "$out/removal-source-after.txt"
+    btrfs subvolume delete "$removal"
+    test ! -e "$removal"
+    btrfs filesystem sync "$top"
+    printf '%s\n' SUPRA_LAYER_REMOVAL_VERIFIED > /dev/ttyS0
+)
 cleanup
 trap - EXIT
 printf '%s\n' SUPRA_LAYER_PREPARED > /dev/ttyS0
