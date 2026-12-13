@@ -42,8 +42,21 @@ def report(plan, files):
             raise ValueError("dependency rejection changed inventory")
     negative_before = files("removal-negative-before.sha256").strip()
     negative_after = files("removal-negative-after.sha256").strip()
-    if not re.fullmatch(r"[0-9a-f]{64}  -", negative_before) or negative_before != negative_after:
-        raise ValueError("dependency rejection changed filesystem")
+    if any(not re.fullmatch(r"[0-9a-f]{64}  -", value) for value in (negative_before, negative_after)):
+        raise ValueError("invalid raw dependency digest")
+    for kind, expected_digest in (("copy", negative_after), ("preserved", negative_after),
+                                  ("normalized", negative_before)):
+        if files(f"removal-negative-{kind}.sha256").strip() != expected_digest:
+            raise ValueError("dependency rejection changed more than database directory mtime")
+    before_mtime = files("removal-negative-db-before.mtime").strip()
+    after_mtime = files("removal-negative-db-after.mtime").strip()
+    if any(not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{9} [+-]\d{4}", value)
+           for value in (before_mtime, after_mtime)):
+        raise ValueError("invalid database directory timestamp")
+    if files("removal-negative-db-normalized.mtime").strip() != before_mtime:
+        raise ValueError("timestamp normalization mismatch")
+    if (negative_before == negative_after) != (before_mtime == after_mtime):
+        raise ValueError("raw digest and timestamp evidence disagree")
     if not re.search(r"removing glibc breaks dependency .*glibc.* required by tree",
                      files("removal-negative.log")):
         raise ValueError("missing exact dependency rejection")
@@ -54,7 +67,10 @@ def report(plan, files):
         raise ValueError("failed reinstall")
     if not files("tree-version.txt").strip() or files("removal-reinstall-version.txt") != files("tree-version.txt"):
         raise ValueError("reinstalled version mismatch")
-    return {"schema": 2, "native_package_removal_verified": True,
+    return {"schema": 3, "native_package_removal_verified": True,
+            "dependency_rejection_logical_content_verified": True,
+            "dependency_rejection_raw_digest_equal": negative_before == negative_after,
+            "database_directory_mtime_changed": before_mtime != after_mtime,
             "dependency_rejection_verified": True, "same_version_reinstall_verified": True,
             "package_upgrade_verified": False,
             "source_inventory_preserved": True, "source_content_preserved": True,

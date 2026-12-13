@@ -163,6 +163,10 @@ done
     # A rejected transaction must not mutate the package inventory or filesystem.
     chroot "$removal" pacman -Qi tree > "$out/removal-dependency-info.txt"
     chroot "$removal" pacman -Q > "$out/removal-negative-before.txt"
+    db="$removal/var/lib/pacman"
+    test -d "$db" && test ! -L "$db"
+    test ! -e "$db/db.lck" && test ! -L "$db/db.lck"
+    stat -c '%y' "$db" > "$out/removal-negative-db-before.mtime"
     layer_digest "$removal" > "$out/removal-negative-before.sha256"
     status=0
     timeout --kill-after=5 120 pacman --config "$work/removal-pacman.conf" --root "$removal" \
@@ -174,7 +178,24 @@ done
     chroot "$removal" pacman -Q > "$out/removal-negative-after.txt"
     layer_digest "$removal" > "$out/removal-negative-after.sha256"
     cmp "$out/removal-negative-before.txt" "$out/removal-negative-after.txt"
-    cmp "$out/removal-negative-before.sha256" "$out/removal-negative-after.sha256"
+    test ! -e "$db/db.lck" && test ! -L "$db/db.lck"
+    stat -c '%y' "$db" > "$out/removal-negative-db-after.mtime"
+    # Preserve raw evidence. Test the sole permitted metadata difference
+    # on a separate disposable comparison snapshot, never on the tested root.
+    comparison="$top/deployments/removal-compare"
+    test ! -e "$comparison"
+    btrfs subvolume snapshot "$removal" "$comparison"
+    layer_digest "$comparison" > "$out/removal-negative-copy.sha256"
+    cmp "$out/removal-negative-after.sha256" "$out/removal-negative-copy.sha256"
+    test -d "$comparison/var/lib/pacman" && test ! -L "$comparison/var/lib/pacman"
+    touch -m -d "$(cat "$out/removal-negative-db-before.mtime")" "$comparison/var/lib/pacman"
+    stat -c '%y' "$comparison/var/lib/pacman" > "$out/removal-negative-db-normalized.mtime"
+    cmp "$out/removal-negative-db-before.mtime" "$out/removal-negative-db-normalized.mtime"
+    layer_digest "$comparison" > "$out/removal-negative-normalized.sha256"
+    cmp "$out/removal-negative-before.sha256" "$out/removal-negative-normalized.sha256"
+    btrfs subvolume delete "$comparison"
+    layer_digest "$removal" > "$out/removal-negative-preserved.sha256"
+    cmp "$out/removal-negative-after.sha256" "$out/removal-negative-preserved.sha256"
     printf '%s\n' SUPRA_LAYER_DEPENDENCY_REJECTED > /dev/ttyS0
     # Hash only the unmounted logical root. The rejected transaction requires
     # no chroot mounts: libalpm must stop before package scripts or hooks.

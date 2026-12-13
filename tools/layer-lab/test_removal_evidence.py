@@ -13,7 +13,13 @@ class RemovalEvidence(unittest.TestCase):
             "removal-negative-before.txt": "base 1\ntree 2\n",
             "removal-negative-after.txt": "base 1\ntree 2\n",
             "removal-negative-before.sha256": digest,
-            "removal-negative-after.sha256": digest,
+            "removal-negative-after.sha256": "b" * 64 + "  -\n",
+            "removal-negative-copy.sha256": "b" * 64 + "  -\n",
+            "removal-negative-preserved.sha256": "b" * 64 + "  -\n",
+            "removal-negative-normalized.sha256": digest,
+            "removal-negative-db-before.mtime": "2026-11-24 12:00:00.000000000 +0000\n",
+            "removal-negative-db-after.mtime": "2026-11-24 12:00:01.000000000 +0000\n",
+            "removal-negative-db-normalized.mtime": "2026-11-24 12:00:00.000000000 +0000\n",
             "removal-negative.log": "error: removing glibc breaks dependency 'glibc' required by tree\n",
             "removal-reinstall-installed.txt": "base 1\ntree 2\n",
             "removal-reinstall.log": "installing tree...\n",
@@ -32,6 +38,8 @@ class RemovalEvidence(unittest.TestCase):
         result = report(self.plan, self.files.__getitem__)
         self.assertEqual(marker.call_count, 4)
         self.assertTrue(result['dependency_rejection_verified'])
+        self.assertTrue(result['database_directory_mtime_changed'])
+        self.assertFalse(result['dependency_rejection_raw_digest_equal'])
         self.assertTrue(result['same_version_reinstall_verified'])
         self.assertFalse(result['package_upgrade_verified'])
         self.assertTrue(result["native_package_removal_verified"])
@@ -45,7 +53,11 @@ class RemovalEvidence(unittest.TestCase):
             ("removal-source-after.sha256", "b" * 64 + "  -\n"),
             ("removal.log", "error: failed\n"),
             ("removal-negative-after.txt", "base 1\n"),
-            ("removal-negative-after.sha256", "b" * 64 + "  -\n"),
+            ("removal-negative-after.sha256", "c" * 64 + "  -\n"),
+            ("removal-negative-copy.sha256", "c" * 64 + "  -\n"),
+            ("removal-negative-preserved.sha256", "c" * 64 + "  -\n"),
+            ("removal-negative-normalized.sha256", "c" * 64 + "  -\n"),
+            ("removal-negative-db-normalized.mtime", "2026-11-24 12:00:02.000000000 +0000\n"),
             ("removal-negative.log", "error: unrelated\n"),
             ("removal-reinstall-installed.txt", "base 1\n"),
             ("removal-reinstall-version.txt", "tree 3\n"),
